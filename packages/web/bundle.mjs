@@ -2,7 +2,7 @@
  * Складання інтерфейсу в один самодостатній HTML-файл.
  *
  * Vite віддає окремі index.html, app.css і app.js. Тут вони зшиваються в один
- * файл без жодного зовнішнього ресурсу — його можна відкрити з диска подвійним
+ * файл (ззовні лише шрифти, із запасними системними) — його можна відкрити з диска подвійним
  * кліком або опублікувати як статичну сторінку.
  *
  * Розмітка `#app` (зокрема запасний блок на випадок, коли скрипт не виконався)
@@ -46,15 +46,21 @@ function extractApp(document) {
 
 const appMarkup = extractApp(html);
 
+/** Заголовок, метатеги claude.ai та шрифти — теж із index.html. */
+const head = [...html.matchAll(/<title>[^<]*<\/title>|<meta\s+name="(?:claude:[^"]+|description)"[^>]*>|<link rel="(?:preconnect|icon)"[^>]*>|<link[^>]*fonts\.googleapis\.com\/css2[^>]*>/g)]
+  .map((match) => match[0])
+  .filter((tag, i, all) => all.indexOf(tag) === i);
+if (!head.some((tag) => tag.startsWith('<title>'))) throw new Error('bundle: немає <title>');
+
 const parts = fragment
-  ? ['<title>UABankSim</title>', '<style>', css, '</style>', appMarkup, '<script type="module">', js, '</script>', '']
+  ? [...head.filter((tag) => !tag.includes('rel="icon"') && !tag.includes('name="description"')), '<style>', css, '</style>', appMarkup, '<script type="module">', js, '</script>', '']
   : [
       '<!doctype html>',
       '<html lang="uk">',
       '<head>',
       '<meta charset="utf-8">',
-      '<meta name="viewport" content="width=device-width, initial-scale=1">',
-      '<title>UABankSim</title>',
+      '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">',
+      ...head,
       '<style>',
       css,
       '</style>',
