@@ -22,3 +22,5 @@ jobs:
       - run: npm test
       - run: npx playwright install --with-deps chromium
       - run: npm run web:smoke
+      # GitHub Pages роздає index.html з кореня гілки — він має відповідати коду.
+      - run: cmp dist-web/UABankSim.html index.html

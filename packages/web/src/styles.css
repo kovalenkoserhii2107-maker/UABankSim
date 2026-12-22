@@ -94,7 +94,7 @@ body::before { content: ''; position: fixed; inset: 0 0 auto; height: env(safe-a
 .tabs { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; }
 .tabs button { flex: none; min-height: 44px; padding: 8px 12px; border: 0; border-bottom: 3px solid transparent; background: none; color: inherit; opacity: .8; }
 .tabs button[aria-selected='true'] { opacity: 1; font-weight: 600; border-color: #f0b64f; }
-.tabs i { display: inline-block; min-width: 20px; margin-left: 6px; padding: 0 6px; border-radius: 10px; background: #f0b64f; color: #33102e; font: 600 13px/20px inherit; font-style: normal; text-align: center; }
+.tabs i { display: inline-block; min-width: 20px; margin-left: 6px; padding: 0 6px; border-radius: 10px; background: #f0b64f; color: #33102e; font-size: 13px; font-weight: 600; font-style: normal; line-height: 20px; text-align: center; }
 .status { padding-block: 10px; background: var(--warn-bg); color: var(--warn); font-weight: 500; }
 .status:empty { display: none; }
 
@@ -126,7 +126,7 @@ body::before { content: ''; position: fixed; inset: 0 0 auto; height: env(safe-a
 .facts { display: grid; }
 .facts div { display: flex; justify-content: space-between; gap: 16px; padding: 7px 0; border-bottom: 1px solid var(--line); }
 .facts dt { color: var(--muted); }
-.facts dd { font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
+.facts dd { min-width: min-content; font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
 
 /* Пульс */
 .meters { display: grid; gap: 14px; }
@@ -221,6 +221,14 @@ thead th { font-size: 13px; color: var(--muted); vertical-align: bottom; }
 th:first-child { text-align: left; }
 th:last-child, td:last-child { padding-right: 0; }
 .wide { min-width: 720px; }
+@media (max-width: 760px) {
+  .wide { min-width: 0; }
+  .wide thead { display: none; }
+  .wide tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px 12px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+  .wide th, .wide td { padding: 0; border: 0; text-align: left; }
+  .wide th { grid-column: 1 / -1; font-weight: 600; }
+  .wide td::before { content: attr(data-l); display: block; font-size: 13px; color: var(--muted); }
+}
 .branches { min-width: 620px; }
 .branches td { vertical-align: middle; }
 .stepper { display: inline-flex; align-items: center; gap: 2px; }

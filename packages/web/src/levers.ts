@@ -5,7 +5,7 @@
  * випадковість тижня.
  */
 
-import { toMln, mln, type Area, type CommandParams, type Simulation } from '@uabanksim/core';
+import { money, toMln, mln, type Area, type CommandParams, type Simulation } from '@uabanksim/core';
 import {
   ORIGINATION_COST,
   RETAIL_LGD,
@@ -70,7 +70,7 @@ export const LEVERS: readonly Lever[] = [
     ends: ['не потрібні', 'більше доларів'],
     value: (sim) => depositsState(sim).rates.USD,
     format: (v) => percent(v, 1),
-    effect: (sim, v) => `Ринок дає ${percent(sim.macro.depositRateUsd)}. Нових вкладів ≈ $${(expectedInflow(sim, 'USD', v) * 1000).toLocaleString('uk-UA', { maximumFractionDigits: 0 })} тис. на тиждень.`,
+    effect: (sim, v) => `Ринок дає ${percent(sim.macro.depositRateUsd)}. Нових вкладів ≈ ${uah(money(expectedInflow(sim, 'USD', v) * 1e6, 'USD'))} на тиждень.`,
   },
   {
     id: 'cutoff', area: 'retail', title: 'Поріг скорингу', command: 'lending.cutoff',
@@ -87,7 +87,7 @@ export const LEVERS: readonly Lever[] = [
     range: () => [-0.12, 0.2, 0.005],
     ends: ['дешевше за ринок', 'дорожче'],
     value: (sim) => lendingState(sim).markup,
-    format: (v) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${percent(Math.abs(v))} до ринку`,
+    format: (v) => (Math.abs(v) < 0.0005 ? 'на рівні ринку' : `${v > 0 ? '+' : '−'}${percent(Math.abs(v))} до ринку`),
     effect: (sim, v) => `Готівкою під ${percent(cashLoanRate(sim, v))}. ${loanEffect(sim, lendingState(sim).cutoff, v)}`,
   },
   {

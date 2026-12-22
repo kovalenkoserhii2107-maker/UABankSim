@@ -4,6 +4,8 @@
 
 ## Запуск
 
+**Без встановлення:** <https://kovalenkoserhii2107-maker.github.io/UABankSim/> — GitHub Pages роздає `index.html` із кореня гілки. Файл згенеровано: після змін у коді виконайте `npm run web:page` і закомітьте його.
+
 Потрібен Node.js 22.
 
 ```bash

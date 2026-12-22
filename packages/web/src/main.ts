@@ -60,7 +60,7 @@ function intro(): string {
   const cards = listScenarios()
     .map(
       (s) =>
-        `<button type="button" class="scenario" data-do="choose" data-value="${s.id}" aria-pressed="${chosen === s.id}"><span>${s.startYear}–${s.startYear + Math.round(s.weeks / 48)} · ${esc(s.difficulty)}</span><b>${esc(s.title)}</b><p>${esc(s.summary)}</p></button>`,
+        `<button type="button" class="scenario" data-do="choose" data-value="${s.id}" aria-pressed="${chosen === s.id}"><span>${s.startYear}–${s.startYear + Math.floor(((s.startMonth - 1) + s.weeks / 4 - 1) / 12)} · ${esc(s.difficulty)}</span><b>${esc(s.title)}</b><p>${esc(s.summary)}</p></button>`,
     )
     .join('');
   return `<header class="hero"><div class="hero__text"><h1>Керуйте українським банком</h1>

@@ -252,9 +252,9 @@ export function describeMoney(a: Money): string {
   const m = toMln(a);
   const size = Math.abs(m);
   const unit = SYMBOL[a.currency];
-  if (size >= 1000) return `${describeNumber(m / 1000, 2)} млрд ${unit}`;
-  if (size >= 100) return `${describeNumber(m, 0)} млн ${unit}`;
-  if (size >= 0.95) return `${describeNumber(m, 1).replace(/,0$/, '')} млн ${unit}`;
-  if (size >= 0.0005) return `${describeNumber(m * 1000, 0)} тис. ${unit}`;
-  return `0 ${unit}`;
+  if (size >= 1000) return `${describeNumber(m / 1000, 2)}\u00a0млрд\u00a0${unit}`;
+  if (size >= 100) return `${describeNumber(m, 0)}\u00a0млн\u00a0${unit}`;
+  if (size >= 0.95) return `${describeNumber(m, 1).replace(/,0$/, '')}\u00a0млн\u00a0${unit}`;
+  if (size >= 0.0005) return `${describeNumber(m * 1000, 0)}\u00a0тис.\u00a0${unit}`;
+  return `0\u00a0${unit}`;
 }

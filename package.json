@@ -25,7 +25,8 @@
     "web": "npm run build --silent && vite --config packages/web/vite.config.ts",
     "web:build": "npm run build --silent && vite build --config packages/web/vite.config.ts",
     "web:smoke": "npm run web:bundle --silent && node packages/web/smoke.mjs",
-    "web:bundle": "npm run web:build --silent && node packages/web/bundle.mjs dist-web dist-web/UABankSim.html"
+    "web:bundle": "npm run web:build --silent && node packages/web/bundle.mjs dist-web dist-web/UABankSim.html",
+    "web:page": "npm run web:bundle --silent && cp dist-web/UABankSim.html index.html"
   },
   "devDependencies": {
     "@eslint/js": "^9.13.0",

@@ -31,5 +31,5 @@ export const section = (title: string, body: string, className = ''): string =>
 
 export const table = (head: readonly string[], rows: readonly (readonly string[])[], className = ''): string =>
   `<div class="scroll"><table class="${className}"><thead><tr>${head.map((h) => `<th scope="col">${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows
-    .map((cells) => `<tr>${cells.map((c, i) => (i === 0 ? `<th scope="row">${c}</th>` : `<td>${c}</td>`)).join('')}</tr>`)
+    .map((cells) => `<tr>${cells.map((c, i) => (i === 0 ? `<th scope="row">${c}</th>` : `<td data-l="${esc(head[i] ?? '')}">${c}</td>`)).join('')}</tr>`)
     .join('')}</tbody></table></div>`;
