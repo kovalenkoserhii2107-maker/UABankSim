@@ -8,6 +8,8 @@
  * роблять банківські системи при нарахуванні відсотків.
  */
 
+import { WEEKS_IN_YEAR } from './time/calendar.ts';
+
 /** Валюти, з якими працює банк. */
 export const CURRENCIES = ['UAH', 'USD', 'EUR'] as const;
 
@@ -210,12 +212,12 @@ export function roundHalfAwayFromZero(value: number): number {
 }
 
 /**
- * Переведення річної номінальної ставки у множник за один тижневий такт.
- * Використовуємо просту (не складну) пропорцію на 365/7 днів — саме так
- * нараховуються відсотки за українськими кредитами й депозитами.
+ * Відсотки за один такт. Ігровий рік — 48 тижнів, тому річна ставка ділиться на
+ * 48: інакше банк отримував би за рік лише 48/52 обіцяної дохідності, а всі
+ * річні показники (ROE, вартість ризику) були б систематично занижені.
  */
-export function weeklyInterest(principal: Money, annualRate: number, days = 7): Money {
-  return scale(principal, (annualRate * days) / 365);
+export function weeklyInterest(principal: Money, annualRate: number): Money {
+  return scale(principal, annualRate / WEEKS_IN_YEAR);
 }
 
 /** Конвертація за курсом (одиниць `to` за одиницю `from`). */
@@ -225,4 +227,34 @@ export function convert(a: Money, to: Currency, rate: number): Money {
     throw new MoneyError(`convert: курс має бути додатним, отримано ${rate}`);
   }
   return fromMinor(roundHalfAwayFromZero(a.minor * rate), to);
+}
+
+/** Мільйони гривень — природна одиниця для конфігурації та звітів. */
+export function mln(value: number): Money {
+  return money(value * 1_000_000, 'UAH');
+}
+
+export function toMln(a: Money): number {
+  return toUnits(a) / 1_000_000;
+}
+
+const SYMBOL: Readonly<Record<Currency, string>> = { UAH: '₴', USD: '$', EUR: '€' };
+
+/** Число з комою і справжнім мінусом. */
+export const describeNumber = (value: number, digits: number): string =>
+  value.toLocaleString('uk-UA', { minimumFractionDigits: digits, maximumFractionDigits: digits }).replace('-', '−');
+
+/** Частка для людини: `17,7%`. */
+export const describePercent = (share: number, digits = 1): string => `${describeNumber(share * 100, digits)}%`;
+
+/** Сума для людини: `1,24 млрд ₴`, `35 млн ₴`, `4,5 млн $`. */
+export function describeMoney(a: Money): string {
+  const m = toMln(a);
+  const size = Math.abs(m);
+  const unit = SYMBOL[a.currency];
+  if (size >= 1000) return `${describeNumber(m / 1000, 2)} млрд ${unit}`;
+  if (size >= 100) return `${describeNumber(m, 0)} млн ${unit}`;
+  if (size >= 0.95) return `${describeNumber(m, 1).replace(/,0$/, '')} млн ${unit}`;
+  if (size >= 0.0005) return `${describeNumber(m * 1000, 0)} тис. ${unit}`;
+  return `0 ${unit}`;
 }

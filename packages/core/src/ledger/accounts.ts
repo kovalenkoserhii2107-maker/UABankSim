@@ -92,11 +92,13 @@ export const CHART_OF_ACCOUNTS: readonly AccountDefinition[] = [
   define('2620', 'Поточні рахунки фізичних осіб', 'liability', 'currentAccountsRetail'),
   define('2630', 'Строкові кошти фізичних осіб', 'liability', 'termDepositsRetail'),
   define('2638', 'Нараховані витрати за коштами клієнтів', 'liability', 'accruedExpense'),
-  define('2909', 'Інша кредиторська заборгованість за операціями з клієнтами', 'liability', 'otherLiabilities'),
+  define('2909', 'Невиконані платежі та інша кредиторська заборгованість', 'liability', 'otherLiabilities'),
 
   // --- Клас 3: інші активи та зобов'язання ---------------------------------
   define('3510', 'Дебіторська заборгованість з придбання активів', 'asset', 'otherAssets'),
   define('3552', 'Нестачі та інші нарахування на працівників банку', 'asset', 'otherAssets'),
+  define('3800', 'Позиція банку щодо іноземної валюти', 'asset', 'fxPosition'),
+  define('3801', 'Еквівалент позиції банку щодо іноземної валюти', 'asset', 'fxPosition'),
   define('3620', 'Кредиторська заборгованість за податками та зборами', 'liability', 'otherLiabilities'),
   define('3652', 'Нарахування працівникам банку за заробітною платою', 'liability', 'payroll'),
 
@@ -130,6 +132,8 @@ export const CHART_OF_ACCOUNTS: readonly AccountDefinition[] = [
   define('7454', 'Витрати на маркетинг та рекламу', 'expense', 'marketingCost'),
   define('7455', 'Витрати на процесинг та телекомунікації', 'expense', 'itCost'),
   define('7470', 'Штрафи та пені, сплачені за рішенням регулятора', 'expense', 'penalties'),
+  define('7499', 'Збитки від вибуття та знецінення активів', 'expense', 'otherLoss'),
+  define('7900', 'Податок на прибуток', 'expense', 'incomeTax'),
   define('7702', 'Відрахування в резерви під знецінення кредитів', 'expense', 'provisionCharge'),
 ];
 
@@ -208,6 +212,8 @@ export const ACC = {
   feeIncomeRko: '6110',
   feeIncomeCards: '6111',
   fxTradingResult: '6204',
+  fxPosition: '3800',
+  fxPositionUah: '3801',
   provisionRelease: '6395',
   interestExpenseTermRetail: '7040',
   interestExpenseCurrent: '7041',
@@ -221,4 +227,6 @@ export const ACC = {
   itCost: '7455',
   penalties: '7470',
   provisionCharge: '7702',
+  otherLoss: '7499',
+  incomeTax: '7900',
 } as const satisfies Record<string, string>;

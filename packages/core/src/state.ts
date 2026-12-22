@@ -1,61 +1,54 @@
 /**
  * Стан банку поза Головною книгою.
  *
- * У книзі лежать гроші; тут — усе, що грошима не є, але керує їх рухом:
- * репутація, впізнаваність бренду, прихована шкала уваги регулятора, жорсткість
- * фінмоніторингу. Модулі зберігають власний стан у реєстрі `slice`, тому ядро не
- * має знати ні про картки, ні про інкасацію.
+ * У книзі лежать гроші; тут — те, що грошима не є, але керує їх рухом: довіра,
+ * впізнаваність, увага регулятора. Кожен модуль тримає власний стан у зрізі
+ * (`slice`), тому ядро не знає ні про кредити, ні про відділення.
  */
 
-/** Позиція банку щодо фінансового моніторингу — "повзунок жорсткості" з ТЗ. */
-export type ComplianceStance = 'white' | 'balanced' | 'grey';
+import { ALL_AREAS, type Area } from './commands.ts';
 
-/** Множники до потоку корпоративних клієнтів і до ризику санкцій НБУ. */
-export const COMPLIANCE_PROFILE: Readonly<
-  Record<ComplianceStance, { readonly corporateInflow: number; readonly attentionPerWeek: number; readonly feeUplift: number }>
-> = {
-  // Жорсткий: вимагаємо купу довідок, блокуємо сумнівне. Відтік корпоративу,
-  // падіння доходів від РКО, нульовий ризик штрафу.
-  white: { corporateInflow: 0.7, attentionPerWeek: -0.5, feeUplift: 0.9 },
-  balanced: { corporateInflow: 1, attentionPerWeek: 0.2, feeUplift: 1 },
-  // М'який: пропускаємо "схемні" транзакції. Вибухове зростання комісій і
-  // портфеля — і шкала уваги регулятора, що рано чи пізно вистрілить.
-  grey: { corporateInflow: 1.6, attentionPerWeek: 2.5, feeUplift: 1.45 },
-};
+const clamp01 = (value: number): number => Math.min(1, Math.max(0, value));
 
 export interface SimulationStateInit {
   readonly bankName: string;
   readonly reputation?: number;
   readonly brandAwareness?: number;
-  readonly regulatorAttention?: number;
-  readonly complianceStance?: ComplianceStance;
+  readonly granted?: readonly Area[];
 }
 
-function clamp01(value: number): number {
-  return Math.min(1, Math.max(0, value));
+export interface GameOutcome {
+  readonly kind: 'defeat' | 'finish';
+  readonly reason: 'capital' | 'liquidity' | 'shareholders' | 'licence' | 'horizon';
+  readonly message: string;
+  readonly week: number;
 }
 
 export class SimulationState {
   readonly bankName: string;
-  /** Довіра клієнтів, 0..1. Падає від затримок платежів і скандалів. */
+  /** Довіра клієнтів, 0..1. */
   #reputation: number;
-  /** Впізнаваність бренду, 0..1. Зростає від маркетингу, згасає без нього. */
+  /** Впізнаваність бренду, 0..1. */
   #brandAwareness: number;
-  /** Прихована шкала уваги НБУ, 0..100. За 100 — позапланова інспекція. */
-  #regulatorAttention: number;
-  complianceStance: ComplianceStance;
-  /** Чи триває гра. Ставиться в `false` разом із подією `core:game-over`. */
-  #alive = true;
-  #gameOverReason: string | null = null;
-
+  /** Увага НБУ, 0..100. На 100 регулятор приходить без запрошення. */
+  #regulatorAttention = 0;
+  #outcome: GameOutcome | null = null;
+  /** Напрями, якими гравець має право керувати. У кар'єрі розширюються. */
+  readonly granted: Set<Area>;
+  /** Напрями, які гравець сам доручив заступникам (автопілоту). */
+  readonly delegated = new Set<Area>();
   readonly #slices = new Map<string, unknown>();
 
   constructor(init: SimulationStateInit) {
     this.bankName = init.bankName;
     this.#reputation = clamp01(init.reputation ?? 0.5);
     this.#brandAwareness = clamp01(init.brandAwareness ?? 0.2);
-    this.#regulatorAttention = Math.max(0, init.regulatorAttention ?? 0);
-    this.complianceStance = init.complianceStance ?? 'balanced';
+    this.granted = new Set(init.granted ?? ALL_AREAS);
+  }
+
+  /** Чи веде напрям заступник: гравець його не має або сам віддав. */
+  isDeputised(area: Area): boolean {
+    return !this.granted.has(area) || this.delegated.has(area);
   }
 
   get reputation(): number {
@@ -70,43 +63,33 @@ export class SimulationState {
     return this.#regulatorAttention;
   }
 
+  get outcome(): GameOutcome | null {
+    return this.#outcome;
+  }
+
   get isAlive(): boolean {
-    return this.#alive;
+    return this.#outcome === null;
   }
 
-  get gameOverReason(): string | null {
-    return this.#gameOverReason;
-  }
-
-  adjustReputation(delta: number): number {
+  adjustReputation(delta: number): void {
     this.#reputation = clamp01(this.#reputation + delta);
-    return this.#reputation;
   }
 
-  adjustBrandAwareness(delta: number): number {
+  adjustBrandAwareness(delta: number): void {
     this.#brandAwareness = clamp01(this.#brandAwareness + delta);
-    return this.#brandAwareness;
   }
 
-  /** Накопичення уваги регулятора. Не може стати від'ємною. */
-  adjustRegulatorAttention(delta: number): number {
+  adjustRegulatorAttention(delta: number): void {
     this.#regulatorAttention = Math.min(100, Math.max(0, this.#regulatorAttention + delta));
-    return this.#regulatorAttention;
   }
 
-  endGame(reason: string): void {
-    this.#alive = false;
-    this.#gameOverReason = reason;
+  /** Перший результат остаточний: банк не можна закрити двічі. */
+  finish(outcome: GameOutcome): void {
+    this.#outcome ??= outcome;
   }
 
-  /**
-   * Реєстр стану модулів. Модуль оголошує свій зріз один раз у `setup` і далі
-   * працює з ним як зі звичайним об'єктом.
-   */
   registerSlice<T>(key: string, initial: T): T {
-    if (this.#slices.has(key)) {
-      throw new Error(`Зріз стану "${key}" вже зареєстрований`);
-    }
+    if (this.#slices.has(key)) throw new Error(`Зріз стану "${key}" вже зареєстрований`);
     this.#slices.set(key, initial);
     return initial;
   }

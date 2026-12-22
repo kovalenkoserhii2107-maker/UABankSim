@@ -49,6 +49,9 @@ export interface JournalEntry {
 
 export type DraftEntry = Omit<JournalEntry, 'id'>;
 
+/** Джерело проводок річного закриття — вони не є доходами чи витратами. */
+const CLOSING_SOURCE = 'ledger';
+
 export class UnbalancedEntryError extends Error {
   constructor(
     readonly entry: DraftEntry,
@@ -130,6 +133,8 @@ export class Journal {
   #nextId = 1;
   #entryCount = 0;
   readonly #balances = new Map<AccountKey, number>();
+  /** Обороти доходів і витрат за статтями від початку гри; річне закриття їх не чіпає. */
+  readonly #flows = new Map<string, number>();
   readonly #history: JournalEntry[] = [];
   readonly #historyLimit: number;
   readonly #listeners = new Set<(entry: JournalEntry) => void>();
@@ -149,6 +154,14 @@ export class Journal {
       const key = accountKey(p.account, p.currency);
       const signed = p.side === normalBalanceOf(def) ? p.amount.minor : -p.amount.minor;
       this.#balances.set(key, (this.#balances.get(key) ?? 0) + signed);
+      if (!isBalanceSheet(def) && entry.source !== CLOSING_SOURCE) {
+        if (p.currency !== 'UAH') {
+          throw new InvalidPostingError(
+            `Проводка "${entry.narrative}": доходи й витрати визнаються лише в гривні`,
+          );
+        }
+        this.#flows.set(def.reportLine, (this.#flows.get(def.reportLine) ?? 0) + signed);
+      }
     }
     this.#history.push(stored);
     if (this.#history.length > this.#historyLimit) {
@@ -216,6 +229,11 @@ export class Journal {
       result.push(key.slice(code.length + 1) as Currency);
     }
     return result;
+  }
+
+  /** Знімок оборотів: різниця двох знімків — це P&L за період між ними. */
+  flows(): ReadonlyMap<string, number> {
+    return new Map(this.#flows);
   }
 
   get entryCount(): number {
@@ -314,7 +332,7 @@ export class Journal {
     return {
       week,
       narrative: 'Закриття рахунків доходів і витрат на фінансовий результат',
-      source: 'ledger',
+      source: CLOSING_SOURCE,
       postings,
     };
   }

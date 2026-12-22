@@ -1,74 +1,67 @@
 /**
- * Звітність, що будується виключно з Головної книги: баланс, звіт про
- * фінансові результати та пруденційні нормативи НБУ.
+ * Звітність: баланс, фінансовий результат, нормативи НБУ.
  *
- * Жодна цифра тут не зберігається окремо — усе рахується із сальдо рахунків.
- * Якщо механіка не сформувала проводку, вона не потрапить і у звіт: це
- * навмисна властивість, яка не дає грі "малювати" показники.
+ * Жодна цифра тут не зберігається окремо — усе виводиться з Головної книги.
+ * Якщо механіка не сформувала проводку, у звіті її не буде: гра не може
+ * "намалювати" показник.
  */
 
-import {
-  add,
-  fromMinor,
-  ratio,
-  subtract,
-  sum,
-  zero,
-  type Currency,
-  type Money,
-} from '../money.ts';
-import { ACC, CHART_OF_ACCOUNTS, accountDefinition, isBalanceSheet } from './accounts.ts';
+import { add, fromMinor, max, ratio, scale, subtract, sum, zero, type Currency, type Money } from '../money.ts';
+import { ACC, CHART_OF_ACCOUNTS } from './accounts.ts';
 import type { Journal } from './journal.ts';
 
-/** Курси до гривні: скільки гривень за одиницю валюти. */
+/** Скільки гривень за одиницю валюти. */
 export type FxRates = ReadonlyMap<Currency, number>;
 
 export const UAH_ONLY: FxRates = new Map<Currency, number>([['UAH', 1]]);
 
-function lineTotals(journal: Journal, rates: FxRates, kinds: readonly string[]): Map<string, Money> {
-  const totals = new Map<string, Money>();
-  for (const def of CHART_OF_ACCOUNTS) {
-    if (!kinds.includes(def.kind)) continue;
-    const balance = journal.balanceIn(def.code, 'UAH', rates);
-    if (balance.minor === 0) continue;
-    const signed = def.contra ? fromMinor(-balance.minor, 'UAH') : balance;
-    totals.set(def.reportLine, add(totals.get(def.reportLine) ?? zero('UAH'), signed));
-  }
-  return totals;
-}
+// --- Баланс -----------------------------------------------------------------
 
 export interface BalanceSheet {
-  readonly week: number;
   readonly assetLines: ReadonlyMap<string, Money>;
   readonly liabilityLines: ReadonlyMap<string, Money>;
   readonly equityLines: ReadonlyMap<string, Money>;
   readonly totalAssets: Money;
   readonly totalLiabilities: Money;
-  /** Балансовий капітал, включно з нерозподіленим результатом поточного періоду. */
+  /** Капітал, включно з незакритим результатом поточного року. */
   readonly totalEquity: Money;
 }
 
-export function buildBalanceSheet(journal: Journal, week: number, rates: FxRates = UAH_ONLY): BalanceSheet {
-  const assetLines = lineTotals(journal, rates, ['asset']);
-  const liabilityLines = lineTotals(journal, rates, ['liability']);
-  const equityLines = new Map(lineTotals(journal, rates, ['equity']));
-
-  const totalAssets = sum([...assetLines.values()], 'UAH');
-  const totalLiabilities = sum([...liabilityLines.values()], 'UAH');
-  // Прибуток поточного періоду ще "сидить" на рахунках 6/7 класу — до річного
-  // закриття він є частиною капіталу, інакше баланс не зійдеться.
-  const runningResult = subtract(totalAssets, add(totalLiabilities, sum([...equityLines.values()], 'UAH')));
-  if (runningResult.minor !== 0) {
-    equityLines.set('resultOfPeriod', add(equityLines.get('resultOfPeriod') ?? zero('UAH'), runningResult));
+export function buildBalanceSheet(journal: Journal, rates: FxRates = UAH_ONLY): BalanceSheet {
+  const lines = { asset: new Map<string, Money>(), liability: new Map<string, Money>(), equity: new Map<string, Money>() };
+  let result = 0;
+  for (const def of CHART_OF_ACCOUNTS) {
+    const balance = journal.balanceIn(def.code, 'UAH', rates);
+    if (balance.minor === 0) continue;
+    const signed = def.contra ? -balance.minor : balance.minor;
+    if (def.kind === 'income') result += signed;
+    else if (def.kind === 'expense') result -= signed;
+    else {
+      const target = lines[def.kind];
+      target.set(def.reportLine, add(target.get(def.reportLine) ?? zero(), fromMinor(signed, 'UAH')));
+    }
   }
-  const totalEquity = sum([...equityLines.values()], 'UAH');
-
-  return { week, assetLines, liabilityLines, equityLines, totalAssets, totalLiabilities, totalEquity };
+  // Результат року ще лежить на рахунках 6/7 класу, але це вже капітал банку.
+  if (result !== 0) lines.equity.set('resultOfPeriod', fromMinor(result, 'UAH'));
+  // Після переоцінки обидві ноги валютної позиції гасять одна одну.
+  if (lines.asset.get('fxPosition')?.minor === 0) lines.asset.delete('fxPosition');
+  return {
+    assetLines: lines.asset,
+    liabilityLines: lines.liability,
+    equityLines: lines.equity,
+    totalAssets: sum([...lines.asset.values()]),
+    totalLiabilities: sum([...lines.liability.values()]),
+    totalEquity: sum([...lines.equity.values()]),
+  };
 }
 
+// --- Фінансовий результат ---------------------------------------------------
+
+/** Обороти за статтями доходів і витрат (`Journal.flows()` або різниця двох). */
+export type PnlFlows = ReadonlyMap<string, number>;
+
 export interface IncomeStatement {
-  readonly fromWeek: number;
-  readonly toWeek: number;
+  readonly weeks: number;
   readonly interestIncome: Money;
   readonly interestExpense: Money;
   readonly netInterestIncome: Money;
@@ -76,274 +69,231 @@ export interface IncomeStatement {
   readonly tradingResult: Money;
   readonly operatingIncome: Money;
   readonly staffCost: Money;
-  readonly administrativeCost: Money;
+  readonly occupancyCost: Money;
+  readonly itCost: Money;
+  readonly marketingCost: Money;
+  readonly cashLogisticsCost: Money;
+  readonly depreciation: Money;
   readonly totalOperatingCost: Money;
+  /** Відрахування в резерви мінус їх розформування. */
   readonly provisionCharge: Money;
   readonly penalties: Money;
+  readonly otherLoss: Money;
   readonly profitBeforeTax: Money;
   readonly tax: Money;
   readonly netProfit: Money;
-  /** Cost-to-Income Ratio — ключовий KPI акціонерів. */
+  /** Витрати до доходів. Нескінченність, якщо доходу немає. */
   readonly costIncomeRatio: number;
 }
 
-const ADMIN_LINES = [
-  'occupancyCost',
-  'depreciation',
-  'cashLogisticsCost',
-  'marketingCost',
-  'itCost',
-] as const;
+export function flowsBetween(from: PnlFlows, to: PnlFlows): PnlFlows {
+  const result = new Map<string, number>();
+  for (const [line, value] of to) result.set(line, value - (from.get(line) ?? 0));
+  return result;
+}
 
-/**
- * Базова ставка податку на прибуток банків. В Україні вона змінювалась:
- * 18% до 2023 року, 50% за наслідками 2023-2024, 25% з 2025-го. Сценарій
- * підставляє історичне значення, ця константа — лише запасний варіант.
- */
-export const BANK_PROFIT_TAX_RATE = 0.18;
-
-export function buildIncomeStatement(
-  journal: Journal,
-  fromWeek: number,
-  toWeek: number,
-  rates: FxRates = UAH_ONLY,
-  taxRate = BANK_PROFIT_TAX_RATE,
-): IncomeStatement {
-  const income = lineTotals(journal, rates, ['income']);
-  const expense = lineTotals(journal, rates, ['expense']);
-  const get = (map: Map<string, Money>, line: string): Money => map.get(line) ?? zero('UAH');
-
-  const interestIncome = get(income, 'interestIncome');
-  const interestExpense = get(expense, 'interestExpense');
-  const netInterestIncome = subtract(interestIncome, interestExpense);
-  const feeIncome = get(income, 'feeIncome');
-  const tradingResult = get(income, 'tradingResult');
-  const operatingIncome = add(add(netInterestIncome, feeIncome), tradingResult);
-
-  const staffCost = get(expense, 'staffCost');
-  const administrativeCost = sum(
-    ADMIN_LINES.map((line) => get(expense, line)),
-    'UAH',
+export function buildIncomeStatement(flows: PnlFlows, weeks: number): IncomeStatement {
+  const at = (line: string): Money => fromMinor(flows.get(line) ?? 0, 'UAH');
+  const netInterestIncome = subtract(at('interestIncome'), at('interestExpense'));
+  const operatingIncome = sum([netInterestIncome, at('feeIncome'), at('tradingResult')]);
+  const totalOperatingCost = sum(
+    ['staffCost', 'occupancyCost', 'itCost', 'marketingCost', 'cashLogisticsCost', 'depreciation'].map(at),
   );
-  const totalOperatingCost = add(staffCost, administrativeCost);
-  const provisionCharge = subtract(get(expense, 'provisionCharge'), get(income, 'provisionRelease'));
-  const penalties = get(expense, 'penalties');
-
+  const provisionCharge = subtract(at('provisionCharge'), at('provisionRelease'));
   const profitBeforeTax = subtract(
     operatingIncome,
-    add(add(totalOperatingCost, provisionCharge), penalties),
+    sum([totalOperatingCost, provisionCharge, at('penalties'), at('otherLoss')]),
   );
-  const tax = profitBeforeTax.minor > 0 ? fromMinor(Math.round(profitBeforeTax.minor * taxRate), 'UAH') : zero('UAH');
-  const netProfit = subtract(profitBeforeTax, tax);
-
   return {
-    fromWeek,
-    toWeek,
-    interestIncome,
-    interestExpense,
+    weeks,
+    interestIncome: at('interestIncome'),
+    interestExpense: at('interestExpense'),
     netInterestIncome,
-    feeIncome,
-    tradingResult,
+    feeIncome: at('feeIncome'),
+    tradingResult: at('tradingResult'),
     operatingIncome,
-    staffCost,
-    administrativeCost,
+    staffCost: at('staffCost'),
+    occupancyCost: at('occupancyCost'),
+    itCost: at('itCost'),
+    marketingCost: at('marketingCost'),
+    cashLogisticsCost: at('cashLogisticsCost'),
+    depreciation: at('depreciation'),
     totalOperatingCost,
     provisionCharge,
-    penalties,
+    penalties: at('penalties'),
+    otherLoss: at('otherLoss'),
     profitBeforeTax,
-    tax,
-    netProfit,
-    costIncomeRatio: ratio(totalOperatingCost, operatingIncome, Number.POSITIVE_INFINITY),
+    tax: at('incomeTax'),
+    netProfit: subtract(profitBeforeTax, at('incomeTax')),
+    costIncomeRatio:
+      operatingIncome.minor > 0 ? totalOperatingCost.minor / operatingIncome.minor : Number.POSITIVE_INFINITY,
   };
 }
 
-/** Нормативи НБУ, які гра відстежує щотижня. */
-export interface PrudentialRatios {
-  /** Н1 — мінімальний розмір регулятивного капіталу (абсолютна величина). */
-  readonly regulatoryCapital: Money;
-  /** Н2 — адекватність регулятивного капіталу, мін. 10%. */
-  readonly h2CapitalAdequacy: number;
-  /** Н3 — співвідношення регулятивного капіталу до сукупних активів, мін. 7%. */
-  readonly h3CapitalToAssets: number;
-  /** Н6 — короткострокова ліквідність, мін. 60%. */
-  readonly h6ShortTermLiquidity: number;
-  /** Активи, зважені на ризик. */
-  readonly riskWeightedAssets: Money;
-  /** Частка непрацюючих кредитів у портфелі. */
-  readonly nplRatio: number;
-  /** Покриття кредитного портфеля резервами. */
-  readonly provisionCoverage: number;
-  readonly breaches: readonly RatioBreach[];
-}
-
-export interface RatioBreach {
-  readonly code: 'H1' | 'H2' | 'H3' | 'H6';
-  readonly actual: number;
-  readonly required: number;
-  readonly message: string;
-}
-
-/** Мінімальні значення нормативів (спрощені, у дусі інструкції НБУ № 368). */
-export const RATIO_LIMITS = {
-  /** Мінімальний регулятивний капітал банку, млн грн → копійки. */
-  h1MinCapital: 200_000_000 * 100,
-  h2Min: 0.1,
-  h3Min: 0.07,
-  h6Min: 0.6,
-} as const;
+// --- Нормативи --------------------------------------------------------------
 
 /**
- * Ваги ризику за спрощеною логікою НБУ: готівка та коррахунок в НБУ — 0%,
- * ОВДП і депсертифікати — 0%, міжбанк — 20%, іпотека/МСБ — 50%,
- * незабезпечена роздріб — 100%, основні засоби — 100%.
+ * Спрощені вимоги НБУ. Реальні інструкції складніші й змінювались; тут — ті, що
+ * створюють для гравця різні обмеження, без дублювання.
  */
+export const RATIO_LIMITS = {
+  /** Н1 — мінімальний регулятивний капітал, млн грн. */
+  h1MinCapitalMln: 200,
+  /** Н2 — капітал до активів, зважених на ризик. */
+  h2Min: 0.1,
+  /**
+   * Нижче третини мінімального Н2 банк визнають неплатоспроможним
+   * (ст. 76 Закону "Про банки і банківську діяльність").
+   */
+  h2Insolvent: 0.1 / 3,
+  /** Н7 — найбільший борг одного контрагента до капіталу. */
+  h7Max: 0.25,
+  /** LCR — ліквідні активи до відпливу коштів за 30 днів стресу. */
+  lcrMin: 1,
+  /** Ліміт відкритої валютної позиції до капіталу, в обидва боки. */
+  fxPositionMax: 0.1,
+} as const;
+
+/** Ваги ризику. Незабезпечена роздрібка важча за корпоратив під заставу. */
 export const RISK_WEIGHTS: Readonly<Record<string, number>> = {
-  [ACC.cashVault]: 0,
-  [ACC.cashAtm]: 0,
   [ACC.cashInTransit]: 0.2,
-  [ACC.nostroNbu]: 0,
-  [ACC.mandatoryReserves]: 0,
-  [ACC.nbuCertificates]: 0,
-  [ACC.governmentBonds]: 0,
   [ACC.nostroBanks]: 0.2,
   [ACC.interbankPlaced]: 0.2,
   [ACC.loansCorporate]: 1,
-  [ACC.loansRetailCash]: 1,
-  [ACC.loansRetailCards]: 1,
+  [ACC.loansRetailCash]: 1.25,
+  [ACC.loansRetailCards]: 1.25,
   [ACC.fixedAssets]: 1,
 };
 
 export interface RatioInputs {
-  /** Портфель кредитів, визнаних непрацюючими (NPL, прострочення 90+). */
   readonly nonPerformingLoans: Money;
-  /** Зобов'язання з погашенням до 1 року — знаменник Н6. */
-  readonly shortTermLiabilities: Money;
-  /** Ліквідні активи з погашенням до 1 року — чисельник Н6. */
-  readonly shortTermAssets?: Money;
+  readonly stressedOutflow: Money;
+  readonly largestExposure: Money;
+  readonly requiredAllowance: Money;
 }
 
-export function buildPrudentialRatios(
-  journal: Journal,
-  inputs: RatioInputs,
-  rates: FxRates = UAH_ONLY,
-): PrudentialRatios {
-  const balanceSheet = buildBalanceSheet(journal, 0, rates);
+export type RatioCode = 'H1' | 'H2' | 'H7' | 'LCR' | 'FX';
+
+export interface RatioBreach {
+  readonly code: RatioCode;
+  readonly message: string;
+}
+
+export interface PrudentialRatios {
+  readonly regulatoryCapital: Money;
+  readonly riskWeightedAssets: Money;
+  readonly h2: number;
+  readonly h7: number;
+  readonly lcr: number;
+  readonly liquidAssets: Money;
+  readonly stressedOutflow: Money;
+  /** Відкрита валютна позиція в гривні: плюс — довга, мінус — коротка. */
+  readonly fxPosition: Money;
+  /** Та сама позиція до капіталу. */
+  readonly fxPositionRatio: number;
+  readonly grossLoans: Money;
+  readonly nonPerformingLoans: Money;
+  readonly nplRatio: number;
+  readonly allowance: Money;
+  /** Скільки резерву вимагає модель — різниця з фактичним і є "дірою". */
+  readonly requiredAllowance: Money;
+  readonly breaches: readonly RatioBreach[];
+}
+
+export function buildPrudentialRatios(journal: Journal, inputs: RatioInputs, rates: FxRates): PrudentialRatios {
   const at = (code: string): Money => journal.balanceIn(code, 'UAH', rates);
-
-  // Регулятивний капітал: балансовий капітал мінус нематеріальні/непокриті
-  // ризики. У спрощеній моделі — балансовий капітал за вирахуванням
-  // недосформованих резервів (їх у грі бути не може) і основних засобів понад
-  // 25% капіталу ми не віднімаємо, щоб не ускладнювати перший зріз.
-  const regulatoryCapital = balanceSheet.totalEquity;
-
-  let rwa = 0;
-  for (const def of CHART_OF_ACCOUNTS) {
-    if (def.kind !== 'asset' || def.contra) continue;
-    const weight = RISK_WEIGHTS[def.code];
-    if (weight === undefined || weight === 0) continue;
-    rwa += Math.round(at(def.code).minor * weight);
-  }
-  // Резерви зменшують ризикову базу: зважуємо чисту балансову вартість.
+  const capital = buildBalanceSheet(journal, rates).totalEquity;
   const allowance = at(ACC.loanLossAllowance);
-  rwa = Math.max(0, rwa - allowance.minor);
-  const riskWeightedAssets = fromMinor(rwa, 'UAH');
 
-  const grossLoans = sum(
-    [at(ACC.loansRetailCash), at(ACC.loansRetailCards), at(ACC.loansCorporate)],
-    'UAH',
+  // Резерв і знос зменшують ризикову базу: зважуємо чисту вартість.
+  const weighted = sum(Object.entries(RISK_WEIGHTS).map(([code, weight]) => scale(at(code), weight)));
+  const riskWeightedAssets = max(zero(), subtract(weighted, add(allowance, at(ACC.accumulatedDepreciation))));
+
+  const grossLoans = sum([at(ACC.loansRetailCash), at(ACC.loansRetailCards), at(ACC.loansCorporate)]);
+  const liquidAssets = sum([
+    at(ACC.cashVault),
+    at(ACC.nostroNbu),
+    at(ACC.nostroBanks),
+    at(ACC.nbuCertificates),
+    // ОВДП можна закласти або продати, але зі знижкою.
+    scale(at(ACC.governmentBonds), 0.9),
+  ]);
+
+  // Довга позиція в доларі — кредитове сальдо 3800, тобто від'ємне для активу.
+  const fxPosition = sum(
+    (['USD', 'EUR'] as const).map((currency) => {
+      const position = journal.balance(ACC.fxPosition, currency);
+      return fromMinor(Math.round(-position.minor * (rates.get(currency) ?? 0)), 'UAH');
+    }),
   );
-  const liquidAssets =
-    inputs.shortTermAssets ??
-    sum(
-      [
-        at(ACC.cashVault),
-        at(ACC.cashAtm),
-        at(ACC.nostroNbu),
-        at(ACC.nostroBanks),
-        at(ACC.nbuCertificates),
-        at(ACC.governmentBonds),
-        at(ACC.interbankPlaced),
-      ],
-      'UAH',
-    );
 
-  const h2 = ratio(regulatoryCapital, riskWeightedAssets, Number.POSITIVE_INFINITY);
-  const h3 = ratio(regulatoryCapital, balanceSheet.totalAssets, Number.POSITIVE_INFINITY);
-  const h6 = ratio(liquidAssets, inputs.shortTermLiabilities, Number.POSITIVE_INFINITY);
+  const infinite = Number.POSITIVE_INFINITY;
+  const positive = capital.minor > 0;
+  const h2 = riskWeightedAssets.minor > 0 ? ratio(capital, riskWeightedAssets) : positive ? infinite : -infinite;
+  const h7 = positive ? ratio(inputs.largestExposure, capital) : infinite;
+  const lcr = inputs.stressedOutflow.minor > 0 ? ratio(liquidAssets, inputs.stressedOutflow) : infinite;
+  const fxPositionRatio = positive ? ratio(fxPosition, capital) : fxPosition.minor === 0 ? 0 : infinite;
 
   const breaches: RatioBreach[] = [];
-  if (regulatoryCapital.minor < RATIO_LIMITS.h1MinCapital) {
-    breaches.push({
-      code: 'H1',
-      actual: regulatoryCapital.minor / 100,
-      required: RATIO_LIMITS.h1MinCapital / 100,
-      message: 'Регулятивний капітал нижчий за мінімально допустимий (Н1)',
-    });
+  if (capital.minor < RATIO_LIMITS.h1MinCapitalMln * 1e8) {
+    breaches.push({ code: 'H1', message: `Капітал нижчий за ${RATIO_LIMITS.h1MinCapitalMln} млн ₴` });
   }
-  if (h2 < RATIO_LIMITS.h2Min) {
-    breaches.push({ code: 'H2', actual: h2, required: RATIO_LIMITS.h2Min, message: 'Порушено норматив достатності капіталу Н2' });
-  }
-  if (h3 < RATIO_LIMITS.h3Min) {
-    breaches.push({ code: 'H3', actual: h3, required: RATIO_LIMITS.h3Min, message: 'Порушено норматив Н3 (капітал до активів)' });
-  }
-  if (h6 < RATIO_LIMITS.h6Min) {
-    breaches.push({ code: 'H6', actual: h6, required: RATIO_LIMITS.h6Min, message: 'Порушено норматив короткострокової ліквідності Н6' });
+  if (h2 < RATIO_LIMITS.h2Min) breaches.push({ code: 'H2', message: 'Капіталу замало для взятих ризиків (Н2)' });
+  if (h7 > RATIO_LIMITS.h7Max) breaches.push({ code: 'H7', message: 'Завеликий ризик на одного позичальника (Н7)' });
+  if (lcr < RATIO_LIMITS.lcrMin) breaches.push({ code: 'LCR', message: 'Замало ліквідних активів (LCR)' });
+  if (Math.abs(fxPositionRatio) > RATIO_LIMITS.fxPositionMax) {
+    breaches.push({ code: 'FX', message: 'Перевищено ліміт відкритої валютної позиції' });
   }
 
   return {
-    regulatoryCapital,
-    h2CapitalAdequacy: h2,
-    h3CapitalToAssets: h3,
-    h6ShortTermLiquidity: h6,
+    regulatoryCapital: capital,
     riskWeightedAssets,
+    h2,
+    h7,
+    lcr,
+    liquidAssets,
+    stressedOutflow: inputs.stressedOutflow,
+    fxPosition,
+    fxPositionRatio,
+    grossLoans,
+    nonPerformingLoans: inputs.nonPerformingLoans,
     nplRatio: ratio(inputs.nonPerformingLoans, grossLoans),
-    provisionCoverage: ratio(allowance, inputs.nonPerformingLoans),
+    allowance,
+    requiredAllowance: inputs.requiredAllowance,
     breaches,
   };
 }
 
-/**
- * Людські назви статей звітності. Живуть поруч із визначенням самих статей, щоб
- * консоль і веб-інтерфейс не розходились у формулюваннях.
- */
+/** Назви статей живуть поруч із їх визначенням — консоль і веб не розходяться. */
 export const REPORT_LINE_TITLES: Readonly<Record<string, string>> = {
-  cash: 'Готівка в касах і банкоматах',
-  nostroNbu: 'Кореспондентський рахунок в НБУ',
+  cash: 'Готівка в касах',
+  nostroNbu: 'Коррахунок в НБУ',
   mandatoryReserves: 'Обов’язкові резерви',
   securities: 'Депсертифікати НБУ та ОВДП',
-  nostroBanks: 'Кореспондентські рахунки в банках',
+  nostroBanks: 'Валюта на коррахунках у банках',
   interbankPlaced: 'Міжбанк розміщений',
-  loansRetail: 'Кредити фізичним особам',
-  loansCorporate: 'Кредити юридичним особам',
-  loanLossAllowance: 'Резерв під знецінення',
+  loansRetail: 'Кредити населенню',
+  loansCorporate: 'Кредити бізнесу',
+  loanLossAllowance: 'Резерв під знецінення кредитів',
   accruedIncome: 'Нараховані доходи',
   fixedAssets: 'Основні засоби',
   otherAssets: 'Інші активи',
-  currentAccountsRetail: 'Поточні рахунки фізосіб',
-  termDepositsRetail: 'Строкові вклади фізосіб',
-  currentAccountsCorporate: 'Поточні рахунки юросіб',
-  termDepositsCorporate: 'Строкові кошти юросіб',
+  fxPosition: 'Валютна позиція',
+  currentAccountsRetail: 'Поточні рахунки населення',
+  termDepositsRetail: 'Строкові вклади населення',
+  currentAccountsCorporate: 'Рахунки бізнесу',
+  termDepositsCorporate: 'Строкові кошти бізнесу',
   interbankTaken: 'Міжбанк залучений',
   nbuRefinancing: 'Рефінансування НБУ',
   accruedExpense: 'Нараховані витрати',
   payroll: 'Заборгованість із зарплати',
-  otherLiabilities: 'Інші зобов’язання',
+  otherLiabilities: 'Затримані платежі та інше',
   shareCapital: 'Статутний капітал',
-  retainedEarnings: 'Нерозподілений прибуток',
-  currentYearResult: 'Фінансовий результат минулих періодів',
-  resultOfPeriod: 'Результат поточного періоду',
+  retainedEarnings: 'Прибуток (збиток) минулих років',
+  currentYearResult: 'Результат закритого року',
+  resultOfPeriod: 'Результат поточного року',
 };
 
-/** Назва статті для показу; невідомий ключ повертається як є. */
 export function reportLineTitle(line: string): string {
   return REPORT_LINE_TITLES[line] ?? line;
-}
-
-/** Перевірка, що рахунок належить до звітної статті — використовується в тестах. */
-export function reportLineOf(code: string): string {
-  return accountDefinition(code).reportLine;
-}
-
-export function isBalanceSheetAccount(code: string): boolean {
-  return isBalanceSheet(accountDefinition(code));
 }

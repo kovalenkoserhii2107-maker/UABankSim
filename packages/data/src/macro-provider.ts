@@ -1,152 +1,122 @@
 /**
- * Постачальники макроекономіки для рушія.
+ * Макроекономіка тижня за історичними рядами.
  *
- * `HistoricalMacroProvider` бере опорні точки ряду НБУ та інтерполює їх на
- * тижневий такт. Ставки, яких немає в ряді (депозити, кредити, депсертифікати,
- * ОВДП), виводяться з облікової ставки за стійкими емпіричними
- * співвідношеннями українського ринку.
- *
- * `SyntheticMacroProvider` тримає макро незмінним — потрібен для тестів і для
- * "пісочниці", де гравець вчиться механіці без історичних шоків.
+ * Ринкові ставки, яких НБУ не встановлює, виводяться з облікової. Банки
+ * переглядають їх із запізненням, тому тут беруть середню облікову ставку за
+ * останні місяці: навесні 2022-го ринок ще жив за старими цінами, а після
+ * червневого стрибка підтягувався до них до зими.
  */
 
-import {
-  MONTHS_IN_YEAR,
-  type GameCalendar,
-  type MacroProvider,
-  type MacroState,
-} from '@uabanksim/core';
-import { NBU_SERIES, type MacroAnchor } from './nbu-series.ts';
+import { WEEKS_IN_MONTH, type GameCalendar, type MacroProvider, type MacroState } from '@uabanksim/core';
+import * as series from './series.ts';
+import type { IsoDate, Point, Step } from './series.ts';
 
-/**
- * Виведення ринкових ставок з облікової.
- *
- * Емпіричні співвідношення українського ринку:
- *   - строковий депозит фізособи йде помітно нижче облікової ставки, бо банки
- *     конкурують за пасив неохоче, доки є депсертифікати НБУ;
- *   - кредит готівкою коштує в рази дорожче за фондування: у ціні сидить
- *     очікуваний рівень дефолтів, а не лише вартість грошей;
- *   - депсертифікат НБУ прив'язаний до облікової ставки майже один в один;
- *   - ОВДП дає невелику премію до облікової ставки за строковість.
- */
-export function deriveRates(keyRate: number, stress: number): {
-  marketDepositRate: number;
-  marketLoanRate: number;
-  certificateRate: number;
-  bondYield: number;
-} {
-  const depositPremium = 0.02 + stress * 0.05; // у кризу банки б'ються за пасив
-  return {
-    marketDepositRate: Math.max(0.01, keyRate * 0.75 + depositPremium - 0.02),
-    marketLoanRate: Math.max(0.05, keyRate + 0.22 + stress * 0.1),
-    certificateRate: Math.max(0, keyRate - 0.01),
-    bondYield: Math.max(0.01, keyRate + 0.01 + stress * 0.02),
-  };
+/** Дата як дріб року. Ігровий тиждень — чверть місяця. */
+function instant(year: number, month: number, fraction: number): number {
+  return year * 12 + (month - 1) + fraction;
 }
 
-function absoluteMonth(anchor: Pick<MacroAnchor, 'year' | 'month'>): number {
-  return anchor.year * MONTHS_IN_YEAR + (anchor.month - 1);
+function parse(date: IsoDate): number {
+  const [year, month, day] = date.split('-').map(Number) as [number, number, number];
+  // День 24 лютого має потрапити в четвертий тиждень, тож рахуємо за довжиною місяця.
+  return instant(year, month, (day - 1) / new Date(Date.UTC(year, month, 0)).getUTCDate());
 }
 
-function lerp(a: number, b: number, t: number): number {
-  return a + (b - a) * t;
+function stepAt(rows: readonly Step[], at: number): number {
+  let value = (rows[0] as Step).value;
+  for (const row of rows) {
+    if (parse(row.from) > at) break;
+    value = row.value;
+  }
+  return value;
 }
 
-export interface HistoricalMacroOptions {
-  /** Ряд опорних точок. За замовчуванням — вбудований ряд НБУ. */
-  readonly series?: readonly MacroAnchor[];
-  /**
-   * Множник стресу сценарію. Сценарій "кризовий менеджер" може підняти його,
-   * щоб та сама історія відчувалась гостріше.
-   */
-  readonly stressMultiplier?: number;
+function pointAt(rows: readonly Point[], at: number): number {
+  let low = rows[0] as Point;
+  for (const high of rows) {
+    const to = parse(high.from);
+    if (to > at) {
+      if (high.jump || high === low) return low.value;
+      const from = parse(low.from);
+      return low.value + ((high.value - low.value) * (at - from)) / (to - from);
+    }
+    low = high;
+  }
+  return low.value;
 }
+
+/** Рішення діє з тижня, у якому його ухвалено: беремо кінець тижня. */
+const endOfWeek = (week: number, calendar: GameCalendar): number => {
+  const date = calendar.dateAt(week);
+  return instant(date.year, date.month, date.weekOfMonth / WEEKS_IN_MONTH - 0.001);
+};
+
+const LAG_MONTHS = 6;
 
 export class HistoricalMacroProvider implements MacroProvider {
-  readonly #series: readonly MacroAnchor[];
-  readonly #stressMultiplier: number;
-  readonly #cache = new Map<number, MacroState>();
-
-  constructor(options: HistoricalMacroOptions = {}) {
-    const series = [...(options.series ?? NBU_SERIES)].sort((a, b) => absoluteMonth(a) - absoluteMonth(b));
-    if (series.length === 0) throw new Error('HistoricalMacroProvider: порожній ряд макроданих');
-    this.#series = series;
-    this.#stressMultiplier = options.stressMultiplier ?? 1;
-  }
-
-  /**
-   * Інтерпольований стан на заданий (рік, місяць, частка місяця).
-   * За межами ряду повертає крайню опорну точку — гра не ламається, якщо
-   * сценарій виходить за межі відомої історії.
-   */
-  interpolate(year: number, month: number, fractionOfMonth = 0): MacroAnchor {
-    const target = year * MONTHS_IN_YEAR + (month - 1) + fractionOfMonth;
-    const first = this.#series[0] as MacroAnchor;
-    const last = this.#series[this.#series.length - 1] as MacroAnchor;
-    if (target <= absoluteMonth(first)) return first;
-    if (target >= absoluteMonth(last)) return last;
-
-    let lowIndex = 0;
-    for (let i = 1; i < this.#series.length; i += 1) {
-      if (absoluteMonth(this.#series[i] as MacroAnchor) <= target) lowIndex = i;
-      else break;
-    }
-    const low = this.#series[lowIndex] as MacroAnchor;
-    const high = this.#series[lowIndex + 1] as MacroAnchor;
-    const span = absoluteMonth(high) - absoluteMonth(low);
-    const t = span === 0 ? 0 : (target - absoluteMonth(low)) / span;
-
-    return {
-      year,
-      month,
-      keyRate: lerp(low.keyRate, high.keyRate, t),
-      inflation: lerp(low.inflation, high.inflation, t),
-      usd: lerp(low.usd, high.usd, t),
-      eur: lerp(low.eur, high.eur, t),
-      stress: lerp(low.stress, high.stress, t),
-      reserveRequirement: lerp(low.reserveRequirement, high.reserveRequirement, t),
-      // Ставка податку — дискретна норма закону, її не інтерполюють.
-      profitTaxRate: low.profitTaxRate,
-    };
-  }
-
   at(week: number, calendar: GameCalendar): MacroState {
-    const cached = this.#cache.get(week);
-    if (cached) return cached;
-    const date = calendar.dateAt(week);
-    const anchor = this.interpolate(date.year, date.month, (date.weekOfMonth - 1) / 4);
-    const stress = Math.min(1, anchor.stress * this.#stressMultiplier);
-    const rates = deriveRates(anchor.keyRate, stress);
-    const macro: MacroState = {
-      keyRate: anchor.keyRate,
-      inflation: anchor.inflation,
-      fx: { USD: anchor.usd, EUR: anchor.eur },
-      reserveRequirement: anchor.reserveRequirement,
-      profitTaxRate: anchor.profitTaxRate,
+    const now = endOfWeek(week, calendar);
+    const percent = (rows: readonly Step[]): number => stepAt(rows, now) / 100;
+
+    const keyRate = percent(series.KEY_RATE);
+    let lagged = 0;
+    for (let i = 0; i < LAG_MONTHS; i += 1) lagged += stepAt(series.KEY_RATE, now - i) / 100 / LAG_MONTHS;
+
+    const stress = pointAt(series.STRESS, now);
+    const usd = pointAt(series.USD, now);
+    return {
+      keyRate,
+      inflation: pointAt(series.INFLATION, now) / 100,
+      fx: { USD: usd, EUR: usd * pointAt(series.EUR_USD, now) },
+      // У кризу банки доплачують за пасив, але все одно лишаються нижче облікової.
+      depositRate: 0.015 + lagged * 0.65 + stress * 0.025,
+      depositRateUsd: pointAt(series.DEPOSIT_USD, now) / 100,
+      nostroRateUsd: pointAt(series.NOSTRO_USD, now) / 100,
+      retailLoanRate: 0.24 + lagged * 0.9 + stress * 0.05,
+      corporateLoanRate: 0.05 + lagged * 0.85 + stress * 0.02,
+      certificateRate: Math.max(0.01, keyRate - 0.015),
+      bondYield: 0.015 + lagged * 0.9 + stress * 0.01,
+      reserveRequirement: percent(series.RESERVE_UAH),
+      reserveRequirementFx: percent(series.RESERVE_FX),
+      profitTaxRate: percent(series.PROFIT_TAX),
       stress,
-      ...rates,
+      blackout: pointAt(series.BLACKOUT, now),
+      marketSize: pointAt(series.MARKET_SIZE, now),
+      forbearance: now >= parse(series.FORBEARANCE.from) && now < parse(series.FORBEARANCE.to),
     };
-    this.#cache.set(week, macro);
-    return macro;
   }
 }
 
-/** Незмінне макро — для тестів і навчальної пісочниці. */
-export class SyntheticMacroProvider implements MacroProvider {
+/** Новини, що припадають саме на цей ігровий тиждень. */
+export function headlinesAt(week: number, calendar: GameCalendar): readonly string[] {
+  const end = endOfWeek(week, calendar);
+  const start = week === 0 ? end - 1 / WEEKS_IN_MONTH : endOfWeek(week - 1, calendar);
+  return series.HEADLINES.filter(({ on }) => parse(on) > start && parse(on) <= end).map((h) => h.text);
+}
+
+/** Незмінний ринок — для тестів. */
+export class SteadyMacroProvider implements MacroProvider {
   readonly #macro: MacroState;
 
   constructor(overrides: Partial<MacroState> = {}) {
-    const keyRate = overrides.keyRate ?? 0.15;
-    const stress = overrides.stress ?? 0.1;
-    const derived = deriveRates(keyRate, stress);
     this.#macro = {
-      keyRate,
+      keyRate: 0.13,
       inflation: 0.08,
-      fx: { USD: 41, EUR: 45 },
+      fx: { USD: 27, EUR: 31 },
+      depositRate: 0.1,
+      depositRateUsd: 0.02,
+      nostroRateUsd: 0.015,
+      retailLoanRate: 0.36,
+      corporateLoanRate: 0.16,
+      certificateRate: 0.115,
+      bondYield: 0.135,
       reserveRequirement: 0.05,
-      profitTaxRate: 0.25,
-      stress,
-      ...derived,
+      reserveRequirementFx: 0.1,
+      profitTaxRate: 0.18,
+      stress: 0.1,
+      blackout: 0,
+      marketSize: 1,
+      forbearance: false,
       ...overrides,
     };
   }

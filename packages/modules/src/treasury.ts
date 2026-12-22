@@ -1,432 +1,364 @@
 /**
- * Казначейство: пульт керування ліквідністю банку.
+ * Казначейство: пульт ліквідності всього банку.
  *
- * Модуль працює у фазі `week-treasury`, тобто після того, як відпрацювали всі
- * бізнес-модулі. Це навмисно: рішення про овернайт приймають, знаючи підсумок
- * дня, а не до нього.
- *
- * Порядок дій за тиждень:
- *   1. привести обов'язкові резерви до нормативу НБУ;
- *   2. підкріпити касу готівкою або здати надлишок (з витратами на інкасацію);
- *   3. закрити розрив ліквідності — міжбанк, а якщо не дають, рефінансування НБУ;
- *   4. надлишок гривні припаркувати в депозитні сертифікати НБУ.
- *
- * Гроші, які лежать без діла, знецінюються інфляцією — тому "нічого не робити"
- * тут теж є рішенням, і воно програшне.
+ * Працює останнім у тижні, коли відомо все: хто приніс, хто забрав, скільки
+ * пішло на зарплати. Розрив закриває сходинками — від найдешевших грошей до
+ * кредиту останньої надії. Надлишок не лежить без діла: іде в депсертифікати
+ * або ОВДП, які платять більше, та заморожують гроші на рік.
  */
 
 import {
   ACC,
-  BaseModule,
   CoreEvents,
   PRIORITY,
+  WEEKS_IN_YEAR,
   add,
+  convert,
   credit,
   debit,
-  formatMoney,
-  isPositive,
+  describeMoney,
+  fromMinor,
+  max,
   min,
+  mln,
+  money,
+  numberParam,
   scale,
   subtract,
   sum,
+  toMln,
   weeklyInterest,
   zero,
   type Money,
-  type PeriodEvent,
   type SimContext,
-  type WeekEvent,
+  type SimModule,
+  type SimView,
 } from '@uabanksim/core';
-import {
-  BankEvents,
-  type DepositsWithdrawnEvent,
-  type LiquidityBorrowedEvent,
-} from './events.ts';
+import { hubCount } from './network.ts';
+import { hasProject } from './projects.ts';
+import { canRefinance, fxLicenceSuspended } from './regulator.ts';
+import { BankEvents, clamp, spendable, type PanicShockEvent } from './shared.ts';
 
-export interface TreasuryConfig {
-  /** Мінімальний запас готівки в касі як частка від тижневого обороту зняття. */
-  readonly cashBufferWeeks?: number;
-  /** Скільки коштує доставка готівки, як частка від суми (інкасація). */
-  readonly cashDeliveryFee?: number;
-  /** Премія до облікової ставки, під яку банку дають на міжбанку. */
-  readonly interbankSpread?: number;
-  /** Премія до облікової ставки за кредитами рефінансування НБУ. */
-  readonly refinancingSpread?: number;
-  /** Цільовий залишок на коррахунку понад обов'язкові резерви. */
-  readonly operationalBuffer: Money;
-  /** Чи паркувати надлишок у депозитні сертифікати НБУ. */
-  readonly parkSurplus?: boolean;
+export interface BondTranche {
+  nominal: Money;
+  readonly yield: number;
+  /** Тижнів до погашення. */
+  left: number;
 }
 
 export interface TreasuryState {
-  /** Залучений міжбанк, який треба повернути наступного тижня. */
-  interbankDebt: Money;
+  /** Залишок на коррахунку, який тримаємо на щоденні платежі. */
+  buffer: Money;
+  /** Яку частку вільних коштів тримати в ОВДП. */
+  bondShare: number;
+  bonds: BondTranche[];
   interbankRate: number;
-  /** Рефінансування НБУ — довші гроші під заставу. */
-  refinancing: Money;
-  /** Скільки тижнів поспіль банк не може закрити розрив. */
-  weeksInShortfall: number;
-  totalCashDelivered: Money;
-  totalLogisticsCost: Money;
+  /** Скільки тижнів поспіль банк не виконує всі платежі. */
+  weeksOverdue: number;
+  /** Згладжений тижневий розхід каси. */
+  cashNeed: Money;
+  /** Скільки доларів уже куплено цього тижня. */
+  usdBought: Money;
 }
 
-export const TREASURY_SLICE = 'treasury';
+const SLICE = 'treasury';
+/** Після стількох тижнів невиконаних платежів НБУ закриває банк. */
+export const OVERDUE_LIMIT = 3;
+/** Спред на купівлі та продажу валюти. */
+const FX_SPREAD = 0.004;
+/** НБУ фізично не дасть купити більше. */
+const FX_HARD_LIMIT = 0.3;
 
-const DEFAULTS = {
-  cashBufferWeeks: 2,
-  cashDeliveryFee: 0.0025,
-  interbankSpread: 0.02,
-  refinancingSpread: 0.04,
-  parkSurplus: true,
-} as const;
+export const treasuryState = (view: Pick<SimView, 'state'>): TreasuryState => view.state.slice<TreasuryState>(SLICE);
 
-export class TreasuryModule extends BaseModule {
-  readonly id = TREASURY_SLICE;
-  readonly title = 'Казначейство та міжбанк';
-  readonly #config: Required<TreasuryConfig>;
-  /** Ковзна оцінка тижневого попиту на готівку — база для розміру буфера каси. */
-  #cashOutflowEstimate = zero('UAH');
-  /** Попит на готівку, накопичений за поточний тиждень. */
-  #cashDemandThisWeek = zero('UAH');
+/** Відкрита валютна позиція в доларах: плюс — доларів більше, ніж винні. */
+export const usdPosition = (view: Pick<SimView, 'journal'>): Money => scale(view.journal.balance(ACC.fxPosition, 'USD'), -1);
 
-  constructor(config: TreasuryConfig) {
-    super();
-    this.#config = { ...DEFAULTS, ...config };
+/** Скільки втратимо, якщо продати ОВДП просто зараз, частка номіналу. */
+export function bondDiscount(view: Pick<SimView, 'macro'>, bond: BondTranche): number {
+  return clamp(0.01 + (view.macro.bondYield + 0.02 - bond.yield) * (bond.left / WEEKS_IN_YEAR), 0.005, 0.3);
+}
+
+/**
+ * Скільки доларів реально купити за тиждень: ринок неглибокий, а у кризу НБУ ще
+ * й обмежує купівлю. Продати можна скільки завгодно.
+ */
+export function usdPurchaseLimit(view: Pick<SimView, 'state' | 'macro' | 'equity'>): Money {
+  const weekly = toMln(max(zero(), view.equity())) * 0.05 * (1 - view.macro.stress * 0.8);
+  const limit = money((weekly / view.macro.fx.USD) * 1e6, 'USD');
+  return max(zero('USD'), subtract(limit, treasuryState(view).usdBought));
+}
+
+const cashFee = (view: Pick<SimView, 'state'>): number =>
+  0.004 * (hasProject(view, 'cash-service') ? 0.3 : 1) * (hubCount(view) > 0 ? 0.75 : 1);
+
+export function createTreasury(config: { readonly buffer: number; readonly bondShare?: number }): SimModule {
+  return {
+    id: SLICE,
+    dependsOn: ['network', 'regulator'],
+    setup(ctx: SimContext) {
+      const state = ctx.state.registerSlice<TreasuryState>(SLICE, {
+        buffer: mln(config.buffer),
+        bondShare: config.bondShare ?? 0.2,
+        bonds: [],
+        interbankRate: 0,
+        weeksOverdue: 0,
+        cashNeed: zero(),
+        usdBought: zero('USD'),
+      });
+
+      ctx.registerCommand({ type: 'treasury.buffer', area: 'treasury', run: (p) => void (state.buffer = mln(numberParam(p, 'mln', 0, 100_000))) });
+      ctx.registerCommand({ type: 'treasury.bonds', area: 'treasury', run: (p) => void (state.bondShare = numberParam(p, 'share', 0, 0.8)) });
+      ctx.registerCommand({
+        type: 'treasury.fx',
+        area: 'treasury',
+        check: (p) => {
+          const usd = money(numberParam(p, 'usd', -10_000, 10_000) * 1e6, 'USD');
+          const rate = ctx.macro.fx.USD;
+          const limit = usdPurchaseLimit(ctx);
+          if (usd.minor > limit.minor) return `Цього тижня на ринку можна купити щонайбільше ${describeMoney(limit)}`;
+          if (usd.minor > 0 && spendable(ctx).minor < usd.minor * rate) return 'Бракує вільної гривні';
+          if (usd.minor < 0 && ctx.journal.balance(ACC.nostroBanks, 'USD').minor < -usd.minor) return 'Стільки доларів у банку немає';
+          const after = Math.abs(add(usdPosition(ctx), usd).minor * rate);
+          const now = Math.abs(usdPosition(ctx).minor * rate);
+          if (after > now && fxLicenceSuspended(ctx)) return 'Валютну ліцензію призупинено: позицію можна лише закривати';
+          return after > now && after > ctx.equity().minor * FX_HARD_LIMIT ? 'Позиція перевищить 30% капіталу — НБУ не пропустить угоду' : null;
+        },
+        run: (p) => {
+          const usd = money(numberParam(p, 'usd', -10_000, 10_000) * 1e6, 'USD');
+          if (usd.minor > 0) state.usdBought = add(state.usdBought, usd);
+          tradeUsd(ctx, usd);
+        },
+      });
+
+      ctx.bus.on(CoreEvents.weekBegin, () => {
+        state.usdBought = zero('USD');
+        revalue(ctx);
+      }, { priority: PRIORITY.macro });
+      ctx.bus.on(CoreEvents.weekAccrual, () => accrue(ctx, state), { priority: PRIORITY.accrual });
+      ctx.bus.on(CoreEvents.monthEnd, () => settleAccruals(ctx), { priority: PRIORITY.treasury });
+      ctx.bus.on(CoreEvents.weekTreasury, () => {
+        matureBonds(ctx, state);
+        coverUsd(ctx);
+        alignReserves(ctx);
+        supplyCash(ctx, state);
+        repayDebts(ctx, state);
+        coverShortfall(ctx, state);
+        investSurplus(ctx, state);
+      }, { priority: PRIORITY.treasury });
+
+      ctx.contributeToRatios(() => ({
+        stressedOutflow: sum([ctx.journal.balance(ACC.interbankTaken), scale(ctx.journal.balance(ACC.nbuRefinancing), 0.1)]),
+      }));
+    },
+  };
+}
+
+/** Переоцінка: зміна курсу × відкрита позиція = прибуток або збиток тижня. */
+function revalue(ctx: SimContext): void {
+  const value = fromMinor(Math.round(usdPosition(ctx).minor * ctx.macro.fx.USD), 'UAH');
+  const change = subtract(value, ctx.journal.balance(ACC.fxPositionUah));
+  if (change.minor > 0) ctx.post('Переоцінка валютної позиції', debit(ACC.fxPositionUah, change), credit(ACC.fxTradingResult, change));
+  else {
+    const loss = scale(change, -1);
+    ctx.post('Переоцінка валютної позиції', debit(ACC.fxTradingResult, loss), credit(ACC.fxPositionUah, loss));
   }
-
-  setup(ctx: SimContext): void {
-    const state = ctx.state.registerSlice<TreasuryState>(TREASURY_SLICE, {
-      interbankDebt: zero('UAH'),
-      interbankRate: 0,
-      refinancing: zero('UAH'),
-      weeksInShortfall: 0,
-      totalCashDelivered: zero('UAH'),
-      totalLogisticsCost: zero('UAH'),
-    });
-
-    // Слухаємо зняття готівки, щоб знати, скільки її возити наступного тижня.
-    ctx.bus.on<DepositsWithdrawnEvent>(
-      BankEvents.depositsWithdrawn,
-      (event: DepositsWithdrawnEvent) => {
-        // Рахуємо саме те, скільки готівки просили, а не скільки видали:
-        // інакше порожня каса сама себе виправдовує і ніколи не поповнюється.
-        this.#cashDemandThisWeek = add(this.#cashDemandThisWeek, event.requestedCash);
-      },
-      { owner: this.id, priority: PRIORITY.treasury },
-    );
-
-    ctx.bus.on<WeekEvent>(CoreEvents.weekTreasury, () => this.#manageLiquidity(ctx, state), {
-      priority: PRIORITY.treasury,
-      owner: this.id,
-    });
-    ctx.bus.on<WeekEvent>(CoreEvents.weekAccrual, () => this.#accrue(ctx, state), {
-      priority: PRIORITY.accrual,
-      owner: this.id,
-    });
-    ctx.bus.on<PeriodEvent>(CoreEvents.monthEnd, () => this.#settleAccruals(ctx), {
-      priority: PRIORITY.treasury,
-      owner: this.id,
-    });
-  }
-
-  /**
-   * Розрахунок за нарахованими доходами й витратами казначейства. Без нього
-   * рахунки нарахувань росли б нескінченно, а коррахунок не бачив би реальних
-   * грошей від НБУ.
-   */
-  #settleAccruals(ctx: SimContext): void {
-    const receivable = ctx.journal.balance(ACC.accruedSecuritiesIncome, 'UAH');
-    if (isPositive(receivable)) {
-      ctx.post({
-        narrative: 'Отримання доходу за депозитними сертифікатами та ОВДП',
-        postings: [debit(ACC.nostroNbu, receivable), credit(ACC.accruedSecuritiesIncome, receivable)],
-      });
-    }
-    const payable = ctx.journal.balance(ACC.accruedInterbankExpense, 'UAH');
-    const available = ctx.journal.balance(ACC.nostroNbu, 'UAH');
-    const paid = min(payable, available);
-    if (isPositive(paid)) {
-      ctx.post({
-        narrative: 'Сплата відсотків за залученими коштами банків та НБУ',
-        postings: [debit(ACC.accruedInterbankExpense, paid), credit(ACC.nostroNbu, paid)],
-      });
-    }
-  }
-
-  #manageLiquidity(ctx: SimContext, state: TreasuryState): void {
-    // Згортаємо тижневий попит на готівку в ковзну оцінку і починаємо новий тиждень.
-    this.#cashOutflowEstimate = add(
-      scale(this.#cashOutflowEstimate, 0.5),
-      scale(this.#cashDemandThisWeek, 0.5),
-    );
-    this.#cashDemandThisWeek = zero('UAH');
-    this.#repayInterbank(ctx, state);
-    this.#alignMandatoryReserves(ctx);
-    this.#manageVaultCash(ctx, state);
-    this.#coverShortfall(ctx, state);
-    if (this.#config.parkSurplus) this.#parkSurplus(ctx);
-  }
-
-  /** Овернайт повертається першим ділом наступного тижня — це його суть. */
-  #repayInterbank(ctx: SimContext, state: TreasuryState): void {
-    if (!isPositive(state.interbankDebt)) return;
-    const available = ctx.journal.balance(ACC.nostroNbu, 'UAH');
-    const repay = min(state.interbankDebt, available);
-    if (!isPositive(repay)) return;
-    ctx.post({
-      narrative: 'Повернення міжбанківського кредиту овернайт',
-      postings: [debit(ACC.interbankTaken, repay), credit(ACC.nostroNbu, repay)],
-    });
-    state.interbankDebt = subtract(state.interbankDebt, repay);
-  }
-
-  /**
-   * Обов'язкове резервування: НБУ вимагає тримати частину коштів клієнтів на
-   * окремому рахунку. Ці гроші не працюють — вони просто зменшують те, що можна
-   * дати в кредит.
-   */
-  #alignMandatoryReserves(ctx: SimContext): void {
-    const base = sum(
-      [
-        ctx.journal.balance(ACC.currentAccountsRetail, 'UAH'),
-        ctx.journal.balance(ACC.currentAccountsCorporate, 'UAH'),
-        ctx.journal.balance(ACC.termDepositsRetail, 'UAH'),
-        ctx.journal.balance(ACC.termDepositsCorporate, 'UAH'),
-      ],
-      'UAH',
-    );
-    const required = scale(base, ctx.macro.reserveRequirement);
-    const held = ctx.journal.balance(ACC.mandatoryReserves, 'UAH');
-    const delta = subtract(required, held);
-    if (delta.minor === 0) return;
-
-    if (delta.minor > 0) {
-      const available = ctx.journal.balance(ACC.nostroNbu, 'UAH');
-      const transfer = min(delta, available);
-      if (!isPositive(transfer)) return;
-      ctx.post({
-        narrative: 'Формування обов’язкових резервів на рахунку в НБУ',
-        postings: [debit(ACC.mandatoryReserves, transfer), credit(ACC.nostroNbu, transfer)],
-      });
-    } else {
-      const release = scale(delta, -1);
-      ctx.post({
-        narrative: 'Вивільнення надлишку обов’язкових резервів',
-        postings: [debit(ACC.nostroNbu, release), credit(ACC.mandatoryReserves, release)],
-      });
-    }
-  }
-
-  /**
-   * Підкріплення каси. Готівка їде з НБУ через рахунок "кошти в дорозі" — і
-   * кожен рейс коштує грошей. Саме тут у наступних ітераціях з'явиться вибір
-   * між власною службою інкасації та аутсорсом.
-   */
-  #manageVaultCash(ctx: SimContext, state: TreasuryState): void {
-    const target = scale(this.#cashOutflowEstimate, this.#config.cashBufferWeeks);
-    const vault = ctx.journal.balance(ACC.cashVault, 'UAH');
-    const gap = subtract(target, vault);
-
-    if (gap.minor > 0) {
-      const available = ctx.journal.balance(ACC.nostroNbu, 'UAH');
-      // Комісія за рейс списується з того самого коррахунку, тому беремо суму,
-      // яка разом із комісією ще вміщається в наявний залишок.
-      const affordable = scale(available, 1 / (1 + this.#config.cashDeliveryFee));
-      const delivered = min(gap, affordable);
-      if (!isPositive(delivered)) return;
-      const fee = scale(delivered, this.#config.cashDeliveryFee);
-      ctx.post({
-        narrative: 'Підкріплення каси готівкою з НБУ',
-        postings: [debit(ACC.cashVault, delivered), credit(ACC.nostroNbu, delivered)],
-      });
-      if (isPositive(fee)) {
-        ctx.post({
-          narrative: 'Витрати на інкасацію та перевезення цінностей',
-          postings: [debit(ACC.cashLogisticsCost, fee), credit(ACC.nostroNbu, fee)],
-        });
-        state.totalLogisticsCost = add(state.totalLogisticsCost, fee);
-      }
-      state.totalCashDelivered = add(state.totalCashDelivered, delivered);
-      return;
-    }
-
-    // Надлишок готівки — це заморожений капітал: здаємо в НБУ.
-    const surplus = scale(subtract(vault, target), 0.5);
-    if (surplus.minor > 0 && surplus.minor > target.minor * 0.1) {
-      const fee = scale(surplus, this.#config.cashDeliveryFee);
-      ctx.post({
-        narrative: 'Здавання надлишку готівки до НБУ',
-        postings: [debit(ACC.nostroNbu, surplus), credit(ACC.cashVault, surplus)],
-      });
-      if (isPositive(fee)) {
-        ctx.post({
-          narrative: 'Витрати на інкасацію та перевезення цінностей',
-          postings: [debit(ACC.cashLogisticsCost, fee), credit(ACC.nostroNbu, fee)],
-        });
-        state.totalLogisticsCost = add(state.totalLogisticsCost, fee);
-      }
-    }
-  }
-
-  /**
-   * Закриття розриву ліквідності.
-   *
-   * Спершу продаємо депозитні сертифікати НБУ — це найдешевші гроші. Далі йдемо
-   * на міжбанк, але конкуренти дають лише тим, кому довіряють: за низької
-   * репутації ліміт на банк урізається. Останній рубіж — рефінансування НБУ, і
-   * воно доступне лише банку з нормальними нормативами.
-   */
-  #coverShortfall(ctx: SimContext, state: TreasuryState): void {
-    const nostro = ctx.journal.balance(ACC.nostroNbu, 'UAH');
-    const need = subtract(this.#config.operationalBuffer, nostro);
-    if (need.minor <= 0) {
-      state.weeksInShortfall = 0;
-      return;
-    }
-
-    let remaining = need;
-
-    // 1. Депозитні сертифікати НБУ — миттєва ліквідність без питань.
-    const certificates = ctx.journal.balance(ACC.nbuCertificates, 'UAH');
-    const sold = min(remaining, certificates);
-    if (isPositive(sold)) {
-      ctx.post({
-        narrative: 'Продаж депозитних сертифікатів НБУ для покриття розриву',
-        postings: [debit(ACC.nostroNbu, sold), credit(ACC.nbuCertificates, sold)],
-      });
-      remaining = subtract(remaining, sold);
-    }
-    if (!isPositive(remaining)) {
-      state.weeksInShortfall = 0;
-      return;
-    }
-
-    // 2. Міжбанк. Ліміт залежить від довіри ринку до банку.
-    const trust = ctx.state.reputation * (1 - ctx.macro.stress * 0.6);
-    const capital = ctx.journal.balance(ACC.shareCapital, 'UAH');
-    const interbankLimit = scale(capital, Math.max(0, trust));
-    const borrow = min(remaining, interbankLimit);
-    if (isPositive(borrow)) {
-      const rate = ctx.macro.keyRate + this.#config.interbankSpread + (1 - trust) * 0.06;
-      ctx.post({
-        narrative: `Залучення міжбанківського кредиту овернайт під ${(rate * 100).toFixed(1)}%`,
-        postings: [debit(ACC.nostroNbu, borrow), credit(ACC.interbankTaken, borrow)],
-      });
-      state.interbankDebt = add(state.interbankDebt, borrow);
-      state.interbankRate = rate;
-      remaining = subtract(remaining, borrow);
-      const event: LiquidityBorrowedEvent = {
-        type: BankEvents.liquidityBorrowed,
-        amount: borrow,
-        rate,
-        source: 'interbank',
-      };
-      ctx.emit(event);
-    }
-    if (!isPositive(remaining)) {
-      state.weeksInShortfall = 0;
-      return;
-    }
-
-    // 3. Рефінансування НБУ — кредит останньої надії під заставу кредитного портфеля.
-    const eligibleCollateral = scale(
-      sum(
-        [
-          ctx.journal.balance(ACC.loansRetailCash, 'UAH'),
-          ctx.journal.balance(ACC.loansCorporate, 'UAH'),
-          ctx.journal.balance(ACC.governmentBonds, 'UAH'),
-        ],
-        'UAH',
-      ),
-      0.6,
-    );
-    const alreadyPledged = ctx.journal.balance(ACC.nbuRefinancing, 'UAH');
-    const refiCapacity = subtract(eligibleCollateral, alreadyPledged);
-    const refi = min(remaining, refiCapacity);
-    if (isPositive(refi)) {
-      const rate = ctx.macro.keyRate + this.#config.refinancingSpread;
-      ctx.post({
-        narrative: `Отримання кредиту рефінансування НБУ під ${(rate * 100).toFixed(1)}%`,
-        postings: [debit(ACC.nostroNbu, refi), credit(ACC.nbuRefinancing, refi)],
-      });
-      state.refinancing = add(state.refinancing, refi);
-      remaining = subtract(remaining, refi);
-      ctx.log(`Залучено рефінансування НБУ на ${formatMoney(refi)}`, 'warning');
-      const event: LiquidityBorrowedEvent = {
-        type: BankEvents.liquidityBorrowed,
-        amount: refi,
-        rate,
-        source: 'nbu-refinancing',
-      };
-      ctx.emit(event);
-    }
-
-    if (isPositive(remaining)) {
-      state.weeksInShortfall += 1;
-      ctx.log(
-        `Розрив ліквідності ${formatMoney(remaining)} не закрито ` +
-          `(${state.weeksInShortfall}-й тиждень поспіль)`,
-        state.weeksInShortfall > 2 ? 'critical' : 'warning',
-      );
-      // Клієнти бачать затримки платежів раніше, ніж про це напише преса.
-      ctx.state.adjustReputation(-0.02 * state.weeksInShortfall);
-    } else {
-      state.weeksInShortfall = 0;
-    }
-  }
-
-  /** Надлишок гривні паркується в депозитні сертифікати НБУ. */
-  #parkSurplus(ctx: SimContext): void {
-    const nostro = ctx.journal.balance(ACC.nostroNbu, 'UAH');
-    const surplus = subtract(nostro, this.#config.operationalBuffer);
-    if (surplus.minor <= 0) return;
-    ctx.post({
-      narrative: 'Розміщення вільної гривні в депозитні сертифікати НБУ',
-      postings: [debit(ACC.nbuCertificates, surplus), credit(ACC.nostroNbu, surplus)],
-    });
-  }
-
-  /** Нарахування доходів за сертифікатами й ОВДП та витрат за залученими коштами. */
-  #accrue(ctx: SimContext, state: TreasuryState): void {
-    const certificates = ctx.journal.balance(ACC.nbuCertificates, 'UAH');
-    const bonds = ctx.journal.balance(ACC.governmentBonds, 'UAH');
-    const income = add(
-      weeklyInterest(certificates, ctx.macro.certificateRate),
-      weeklyInterest(bonds, ctx.macro.bondYield),
-    );
-    if (isPositive(income)) {
-      ctx.post({
-        narrative: 'Нарахування процентних доходів за цінними паперами',
-        postings: [debit(ACC.accruedSecuritiesIncome, income), credit(ACC.interestIncomeSecurities, income)],
-      });
-    }
-
-    const interbankCost = weeklyInterest(state.interbankDebt, state.interbankRate);
-    if (isPositive(interbankCost)) {
-      ctx.post({
-        narrative: 'Нарахування процентних витрат за міжбанківськими кредитами',
-        postings: [
-          debit(ACC.interestExpenseInterbank, interbankCost),
-          credit(ACC.accruedInterbankExpense, interbankCost),
-        ],
-      });
-    }
-
-    const refiCost = weeklyInterest(
-      ctx.journal.balance(ACC.nbuRefinancing, 'UAH'),
-      ctx.macro.keyRate + this.#config.refinancingSpread,
-    );
-    if (isPositive(refiCost)) {
-      ctx.post({
-        narrative: 'Нарахування процентних витрат за рефінансуванням НБУ',
-        postings: [
-          debit(ACC.interestExpenseNbu, refiCost),
-          credit(ACC.accruedInterbankExpense, refiCost),
-        ],
-      });
-    }
+  if (Math.abs(toMln(change)) > toMln(ctx.equity()) * 0.01) {
+    ctx.log(`Переоцінка валюти: ${change.minor > 0 ? 'прибуток' : 'збиток'} ${describeMoney(fromMinor(Math.abs(change.minor), 'UAH'))}`, change.minor > 0 ? 'success' : 'warning');
   }
 }
 
-export function createTreasury(config: TreasuryConfig): TreasuryModule {
-  return new TreasuryModule(config);
+/** Купівля (плюс) або продаж (мінус) доларів за гривню, без перевірки лімітів. */
+export function tradeUsd(ctx: SimContext, usd: Money): void {
+  if (usd.minor === 0) return;
+  const volume = fromMinor(Math.abs(usd.minor), 'USD');
+  const official = convert(volume, 'UAH', ctx.macro.fx.USD);
+  const spread = scale(official, FX_SPREAD);
+  if (usd.minor > 0) {
+    const shortage = max(zero(), subtract(add(official, spread), ctx.journal.balance(ACC.nostroNbu)));
+    const sold = min(shortage, ctx.journal.balance(ACC.nbuCertificates));
+    ctx.post('Продаж депозитних сертифікатів НБУ', debit(ACC.nostroNbu, sold), credit(ACC.nbuCertificates, sold));
+    ctx.post('Купівля доларів', debit(ACC.nostroBanks, volume), credit(ACC.fxPosition, volume));
+    ctx.post('Купівля доларів', debit(ACC.fxPositionUah, official), debit(ACC.fxTradingResult, spread), credit(ACC.nostroNbu, add(official, spread)));
+  } else {
+    ctx.post('Продаж доларів', debit(ACC.fxPosition, volume), credit(ACC.nostroBanks, volume));
+    ctx.post('Продаж доларів', debit(ACC.nostroNbu, subtract(official, spread)), debit(ACC.fxTradingResult, spread), credit(ACC.fxPositionUah, official));
+  }
+}
+
+/** Клієнти забрали більше доларів, ніж було, — докуповуємо за будь-яких умов. */
+function coverUsd(ctx: SimContext): void {
+  const balance = ctx.journal.balance(ACC.nostroBanks, 'USD');
+  if (balance.minor < 0) tradeUsd(ctx, scale(balance, -1));
+}
+
+function alignReserves(ctx: SimContext): void {
+  const { journal, macro } = ctx;
+  const uah = sum([journal.balance(ACC.currentAccountsRetail), journal.balance(ACC.currentAccountsCorporate)]);
+  const usd = convert(journal.balance(ACC.termDepositsRetail, 'USD'), 'UAH', macro.fx.USD);
+  const required = add(scale(uah, macro.reserveRequirement), scale(usd, macro.reserveRequirementFx));
+  const change = subtract(required, journal.balance(ACC.mandatoryReserves));
+  if (change.minor > 0) ctx.post('Обов’язкові резерви в НБУ', debit(ACC.mandatoryReserves, change), credit(ACC.nostroNbu, change));
+  else ctx.post('Вивільнення обов’язкових резервів', debit(ACC.nostroNbu, scale(change, -1)), credit(ACC.mandatoryReserves, scale(change, -1)));
+}
+
+/** Каса тримає запас на два-три тижні зняття; кожен рейс коштує грошей. */
+function supplyCash(ctx: SimContext, state: TreasuryState): void {
+  const base = scale(add(ctx.journal.balance(ACC.currentAccountsRetail), ctx.journal.balance(ACC.termDepositsRetail)), 0.025);
+  state.cashNeed = add(scale(state.cashNeed, 0.6), scale(base, 0.4));
+  const gap = subtract(max(state.cashNeed, mln(1)), ctx.journal.balance(ACC.cashVault));
+  if (Math.abs(gap.minor) < state.cashNeed.minor * 0.1) return;
+  const amount = fromMinor(Math.abs(gap.minor), 'UAH');
+  const sides = [debit(ACC.cashVault, amount), credit(ACC.nostroNbu, amount)];
+  if (gap.minor > 0) ctx.post('Підкріплення кас готівкою', ...sides);
+  else ctx.post('Здавання надлишку готівки', debit(ACC.nostroNbu, amount), credit(ACC.cashVault, amount));
+  const fee = scale(amount, cashFee(ctx));
+  ctx.post('Інкасація та перерахунок готівки', debit(ACC.cashLogisticsCost, fee), credit(ACC.nostroNbu, fee));
+}
+
+function repayDebts(ctx: SimContext, state: TreasuryState): void {
+  const free = (): Money => max(zero(), ctx.journal.balance(ACC.nostroNbu));
+  // Прострочені платежі клієнтів — перші в черзі.
+  const overdue = min(ctx.journal.balance(ACC.otherPayables), free());
+  ctx.post('Виконання затриманих платежів', debit(ACC.otherPayables, overdue), credit(ACC.nostroNbu, overdue));
+  // Овернайт повертають наступного ж дня; якщо треба — позичать знову.
+  const interbank = min(ctx.journal.balance(ACC.interbankTaken), free());
+  ctx.post('Повернення міжбанківського кредиту', debit(ACC.interbankTaken, interbank), credit(ACC.nostroNbu, interbank));
+  const extra = subtract(add(free(), ctx.journal.balance(ACC.nbuCertificates)), scale(state.buffer, 2));
+  const refinancing = min(ctx.journal.balance(ACC.nbuRefinancing), max(zero(), min(extra, free())));
+  ctx.post('Погашення рефінансування НБУ', debit(ACC.nbuRefinancing, refinancing), credit(ACC.nostroNbu, refinancing));
+}
+
+/** Ліміт, який інші банки готові відкрити на вас. */
+export function interbankLimit(view: Pick<SimView, 'state' | 'macro' | 'equity'>): Money {
+  const trust = clamp((view.state.reputation - 0.15) * 1.2, 0, 1) * (1 - view.macro.stress * 0.7);
+  return max(zero(), scale(view.equity(), trust * 0.5));
+}
+
+export function refinancingLimit(view: SimView): Money {
+  if (!canRefinance(view)) return zero();
+  const { journal } = view;
+  const collateral = add(
+    scale(journal.balance(ACC.governmentBonds), 0.85),
+    scale(subtract(view.ratios().grossLoans, view.ratios().nonPerformingLoans), 0.35),
+  );
+  return max(zero(), subtract(collateral, journal.balance(ACC.nbuRefinancing)));
+}
+
+export const refinancingRate = (view: Pick<SimView, 'macro'>): number => view.macro.keyRate + 0.02;
+
+function coverShortfall(ctx: SimContext, state: TreasuryState): void {
+  const need = (): Money => max(zero(), subtract(state.buffer, ctx.journal.balance(ACC.nostroNbu)));
+
+  // 1. Депсертифікати — миттєво й без втрат.
+  const certificates = min(need(), ctx.journal.balance(ACC.nbuCertificates));
+  ctx.post('Продаж депозитних сертифікатів НБУ', debit(ACC.nostroNbu, certificates), credit(ACC.nbuCertificates, certificates));
+
+  // Далі позичаємо лише на реальні платежі, а не на комфортний запас.
+  const urgent = (): Money => max(zero(), subtract(scale(state.buffer, 0.3), ctx.journal.balance(ACC.nostroNbu)));
+
+  // 2. Міжбанк: дають тим, кому вірять.
+  const overnight = min(urgent(), interbankLimit(ctx));
+  if (overnight.minor > 0) {
+    state.interbankRate = ctx.macro.keyRate + 0.01 + (1 - ctx.state.reputation) * 0.04 + ctx.macro.stress * 0.04;
+    ctx.post('Кредит овернайт на міжбанку', debit(ACC.nostroNbu, overnight), credit(ACC.interbankTaken, overnight));
+  }
+
+  // 3. ОВДП раніше строку — зі збитком.
+  sellBonds(ctx, state, urgent());
+
+  // 4. Рефінансування НБУ під заставу, якщо регулятор вважає банк живим.
+  const refinancing = min(urgent(), refinancingLimit(ctx));
+  if (refinancing.minor > 0) {
+    ctx.post('Кредит рефінансування НБУ', debit(ACC.nostroNbu, refinancing), credit(ACC.nbuRefinancing, refinancing));
+    ctx.log(`Взято рефінансування НБУ: ${describeMoney(refinancing)}`, 'warning');
+  }
+
+  // 5. Грошей немає: платежі стають у чергу, і про це дізнаються всі.
+  const nostro = ctx.journal.balance(ACC.nostroNbu);
+  if (nostro.minor < 0) {
+    const delayed = scale(nostro, -1);
+    ctx.post('Платежі, які банк не зміг виконати вчасно', debit(ACC.nostroNbu, delayed), credit(ACC.otherPayables, delayed));
+  }
+  const overdue = ctx.journal.balance(ACC.otherPayables);
+  if (overdue.minor === 0) {
+    state.weeksOverdue = 0;
+    return;
+  }
+  state.weeksOverdue += 1;
+  ctx.state.adjustReputation(-0.05);
+  ctx.emit<PanicShockEvent>({ type: BankEvents.panicShock, delta: 0.25 });
+  ctx.log(`Банк затримує платежі на ${describeMoney(overdue)} — тиждень ${state.weeksOverdue} з ${OVERDUE_LIMIT}`, 'critical');
+  if (state.weeksOverdue >= OVERDUE_LIMIT) {
+    ctx.gameOver({
+      kind: 'defeat',
+      reason: 'liquidity',
+      message: `Банк ${OVERDUE_LIMIT} тижні поспіль не виконував платежі клієнтів. НБУ запровадив тимчасову адміністрацію.`,
+    });
+  }
+}
+
+function sellBonds(ctx: SimContext, state: TreasuryState, need: Money): void {
+  let left = need;
+  for (const bond of [...state.bonds].sort((a, b) => a.left - b.left)) {
+    if (left.minor <= 0) break;
+    const discount = bondDiscount(ctx, bond);
+    const nominal = min(bond.nominal, scale(left, 1 / (1 - discount)));
+    const loss = scale(nominal, discount);
+    ctx.post('Терміновий продаж ОВДП', debit(ACC.nostroNbu, subtract(nominal, loss)), debit(ACC.fxTradingResult, loss), credit(ACC.governmentBonds, nominal));
+    bond.nominal = subtract(bond.nominal, nominal);
+    left = subtract(left, subtract(nominal, loss));
+  }
+  state.bonds = state.bonds.filter((b) => b.nominal.minor > 0);
+}
+
+function matureBonds(ctx: SimContext, state: TreasuryState): void {
+  for (const bond of state.bonds) bond.left -= 1;
+  const matured = sum(state.bonds.filter((b) => b.left <= 0).map((b) => b.nominal));
+  ctx.post('Погашення ОВДП', debit(ACC.nostroNbu, matured), credit(ACC.governmentBonds, matured));
+  state.bonds = state.bonds.filter((b) => b.left > 0);
+}
+
+function investSurplus(ctx: SimContext, state: TreasuryState): void {
+  const { journal } = ctx;
+  const surplus = max(zero(), subtract(journal.balance(ACC.nostroNbu), state.buffer));
+  const liquid = add(surplus, journal.balance(ACC.nbuCertificates));
+  const bonds = journal.balance(ACC.governmentBonds);
+  const wanted = subtract(scale(add(liquid, bonds), state.bondShare), bonds);
+  // Купуємо поступово: аукціони щотижневі, а помилитись із моментом легко.
+  const purchase = max(zero(), min(scale(wanted, 0.25), surplus));
+  if (purchase.minor > mln(0.1).minor) {
+    ctx.post('Купівля ОВДП', debit(ACC.governmentBonds, purchase), credit(ACC.nostroNbu, purchase));
+    state.bonds.push({ nominal: purchase, yield: ctx.macro.bondYield, left: WEEKS_IN_YEAR });
+  }
+  const rest = max(zero(), subtract(journal.balance(ACC.nostroNbu), state.buffer));
+  ctx.post('Розміщення в депозитні сертифікати НБУ', debit(ACC.nbuCertificates, rest), credit(ACC.nostroNbu, rest));
+}
+
+function accrue(ctx: SimContext, state: TreasuryState): void {
+  const { journal, macro } = ctx;
+  const income = add(
+    weeklyInterest(journal.balance(ACC.nbuCertificates), macro.certificateRate),
+    sum(state.bonds.map((b) => weeklyInterest(b.nominal, b.yield))),
+  );
+  ctx.post('Дохід за депсертифікатами та ОВДП', debit(ACC.accruedSecuritiesIncome, income), credit(ACC.interestIncomeSecurities, income));
+
+  const usd = weeklyInterest(max(zero('USD'), journal.balance(ACC.nostroBanks, 'USD')), macro.nostroRateUsd);
+  if (usd.minor > 0) {
+    ctx.postFxResult('Відсотки за валютним коррахунком', {
+      currency: 'USD', amount: usd, account: ACC.nostroBanks, resultAccount: ACC.interestIncomeSecurities, kind: 'income',
+    });
+  }
+
+  const interbank = weeklyInterest(journal.balance(ACC.interbankTaken), state.interbankRate);
+  ctx.post('Відсотки за міжбанківським кредитом', debit(ACC.interestExpenseInterbank, interbank), credit(ACC.accruedInterbankExpense, interbank));
+  const refinancing = weeklyInterest(journal.balance(ACC.nbuRefinancing), refinancingRate(ctx));
+  ctx.post('Відсотки за рефінансуванням НБУ', debit(ACC.interestExpenseNbu, refinancing), credit(ACC.accruedInterbankExpense, refinancing));
+}
+
+function settleAccruals(ctx: SimContext): void {
+  const income = ctx.journal.balance(ACC.accruedSecuritiesIncome);
+  ctx.post('Отримано дохід за цінними паперами', debit(ACC.nostroNbu, income), credit(ACC.accruedSecuritiesIncome, income));
+  const expense = ctx.journal.balance(ACC.accruedInterbankExpense);
+  ctx.post('Сплачено відсотки банкам і НБУ', debit(ACC.accruedInterbankExpense, expense), credit(ACC.nostroNbu, expense));
 }

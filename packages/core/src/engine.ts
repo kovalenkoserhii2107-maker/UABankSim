@@ -1,54 +1,45 @@
 /**
  * Рушій симуляції.
  *
- * Такт (один ігровий тиждень) виконується строго фазами, і порядок фаз — це
- * і є "фізика" банку:
+ * Такт (тиждень) виконується строго фазами:
  *
- *   1. `week-begin`   — оновлення макро, дії регулятора, ринкові умови;
- *   2. `week-main`    — бізнес: продажі, видачі, зняття, платежі;
- *   3. `week-accrual` — нарахування відсотків, резервів, амортизації;
- *   4. `week-treasury`— казначейство закриває розрив ліквідності за наслідками
- *                       усього, що сталося вище;
- *   5. `week-end`     — звітність, нормативи, перевірка умов програшу.
+ *   1. макро і `week-begin`  — ринок, регулятор, прострочені справи;
+ *   2. `week-main`           — бізнес: продажі, видачі, зняття;
+ *   3. `week-accrual`        — відсотки;
+ *   4. `month-end`           — зарплати, резерви, податок (раз на 4 тижні);
+ *   5. `week-treasury`       — казначейство закриває розрив за підсумками всього;
+ *   6. `week-end`, `quarter-end`, `year-end` — нормативи, борд, закриття року.
  *
- * Казначейство свідомо йде після нарахувань: у справжньому банку рішення про
- * овернайт приймають, знаючи підсумок дня, а не до нього.
+ * Місяць закривається до казначейства навмисно: зарплата й податки — такий самий
+ * платіж, як і зняття вкладу, і гроші на них треба знайти того ж тижня.
  */
 
-import { EventBus, PRIORITY, type SimEvent } from './events/bus.ts';
-import {
-  CoreEvents,
-  type GameOverEvent,
-  type MacroState,
-  type MacroUpdatedEvent,
-  type PeriodEvent,
-  type WeekEvent,
-} from './events/types.ts';
-import { Journal, type JournalEntry, type Posting } from './ledger/journal.ts';
+import type { CaseResolution, CaseSpec, OpenCase } from './cases.ts';
+import type { Area, Command, CommandResult, CommandSpec, LoggedCommand } from './commands.ts';
+import { EventBus, type SimEvent } from './events/bus.ts';
+import { CoreEvents, type MacroState, type MacroUpdatedEvent, type PeriodEvent, type WeekEvent } from './events/types.ts';
+import { ACC } from './ledger/accounts.ts';
+import { Journal, credit, debit } from './ledger/journal.ts';
 import {
   buildBalanceSheet,
   buildIncomeStatement,
   buildPrudentialRatios,
+  flowsBetween,
   type BalanceSheet,
   type FxRates,
   type IncomeStatement,
+  type PnlFlows,
   type PrudentialRatios,
-  type RatioInputs,
 } from './ledger/reports.ts';
-import { ACC } from './ledger/accounts.ts';
-import { formatMoney, sum, zero, type Currency, type Money } from './money.ts';
-import type { LogRecord, LogSeverity, RatioContribution, SimContext, SimModule } from './module.ts';
+import { convert, max, sum, zero, type Currency, type Money } from './money.ts';
+import type { LogRecord, RatioContribution, SimContext, SimModule, SimView } from './module.ts';
 import { SimulationState, type SimulationStateInit } from './state.ts';
-import { GameCalendar } from './time/calendar.ts';
+import { GameCalendar, type GameDate } from './time/calendar.ts';
 import { Rng } from './util/rng.ts';
 
-/** Джерело макроекономічних даних (історичні ряди НБУ або синтетичний ряд). */
 export interface MacroProvider {
   at(week: number, calendar: GameCalendar): MacroState;
 }
-
-/** Функція, якою модуль повідомляє свій внесок у нормативи. */
-export type RatioContributor = () => RatioContribution;
 
 export interface SimulationOptions {
   readonly seed: number;
@@ -57,384 +48,352 @@ export interface SimulationOptions {
   readonly macro: MacroProvider;
   readonly state: SimulationStateInit;
   readonly modules: readonly SimModule[];
-  /** Скільки записів стрічки подій тримати в пам'яті. */
   readonly logLimit?: number;
-  readonly journal?: Journal;
 }
 
-export interface WeekReport {
-  readonly week: number;
-  readonly label: string;
-  readonly macro: MacroState;
-  readonly balanceSheet: BalanceSheet;
-  readonly ratios: PrudentialRatios;
-  readonly logs: readonly LogRecord[];
+/** Тип команди, якою вирішуються справи. */
+export const RESOLVE_CASE = 'case.resolve';
+/** Доручити напрям заступнику або забрати його назад. */
+export const DELEGATE = 'area.delegate';
+
+interface PendingCase {
+  readonly view: OpenCase;
+  readonly resolve: CaseResolution;
 }
 
-export interface PeriodReport {
-  readonly week: number;
-  readonly label: string;
-  readonly balanceSheet: BalanceSheet;
-  readonly incomeStatement: IncomeStatement;
-  readonly ratios: PrudentialRatios;
-}
-
-export class Simulation {
+export class Simulation implements SimView {
   readonly bus = new EventBus();
-  readonly journal: Journal;
+  readonly journal = new Journal();
   readonly calendar: GameCalendar;
   readonly state: SimulationState;
+
   readonly #macroProvider: MacroProvider;
-  readonly #modules: SimModule[];
+  readonly #modules: readonly SimModule[];
   readonly #seed: number;
   readonly #logLimit: number;
   readonly #logs: LogRecord[] = [];
-  readonly #ratioContributors: RatioContributor[] = [];
+  readonly #ratioContributors: (() => RatioContribution)[] = [];
+  readonly #commands = new Map<string, CommandSpec>();
+  readonly #commandLog: LoggedCommand[] = [];
+  readonly #cases: PendingCase[] = [];
+  #nextCaseId = 1;
+  /** Обороти P&L на кінець кожного зіграного тижня; індекс 0 — старт гри. */
+  readonly #flowHistory: PnlFlows[] = [];
+  #yearStartTick = 0;
+  /** Скільки тижнів уже відіграно. */
+  #ticks = 0;
   #macro: MacroState;
-  #week = -1;
-  #started = false;
-  /** Тиждень, з якого рахується поточний звіт про фінрезультати. */
-  #incomeStatementFrom = 0;
-  readonly #annualStatements: IncomeStatement[] = [];
+  /** Глибина: команди, породжені самою симуляцією, у журнал не потрапляють. */
+  #running = false;
 
   constructor(options: SimulationOptions) {
     this.calendar = new GameCalendar(options.startYear, options.startMonth ?? 1);
-    this.journal = options.journal ?? new Journal();
     this.state = new SimulationState(options.state);
     this.#macroProvider = options.macro;
-    this.#modules = [...options.modules];
+    this.#modules = options.modules;
     this.#seed = options.seed;
-    this.#logLimit = options.logLimit ?? 500;
+    this.#logLimit = options.logLimit ?? 400;
     this.#macro = options.macro.at(0, this.calendar);
     this.#assertDependencies();
+
+    this.#registerCoreCommands();
+    this.#running = true;
+    for (const module of this.#modules) module.setup(this.#contextFor(module));
+    this.#running = false;
+    this.#flowHistory.push(this.journal.flows());
   }
 
+  // --- Читання ------------------------------------------------------------
+
+  /** Поточний тиждень: до першого такту — нульовий. */
   get week(): number {
-    return Math.max(0, this.#week);
+    return Math.max(0, this.#ticks - (this.#running ? 0 : 1));
+  }
+
+  get ticks(): number {
+    return this.#ticks;
+  }
+
+  get date(): GameDate {
+    return this.calendar.dateAt(this.week);
   }
 
   get macro(): MacroState {
     return this.#macro;
   }
 
-  get modules(): readonly SimModule[] {
-    return this.#modules;
-  }
-
-  /** Курси валют поточного тижня у форматі, який очікує звітність. */
   get fxRates(): FxRates {
-    return new Map<Currency, number>([
-      ['UAH', 1],
-      ['USD', this.#macro.fx.USD],
-      ['EUR', this.#macro.fx.EUR],
-    ]);
-  }
-
-  #assertDependencies(): void {
-    const ids = new Set(this.#modules.map((m) => m.id));
-    if (ids.size !== this.#modules.length) {
-      throw new Error('Simulation: у сценарії є модулі з однаковим id');
-    }
-    for (const module of this.#modules) {
-      for (const dependency of module.dependsOn ?? []) {
-        if (!ids.has(dependency)) {
-          throw new Error(
-            `Модуль "${module.id}" потребує "${dependency}", але його немає у сценарії`,
-          );
-        }
-      }
-    }
-  }
-
-  /**
-   * Модуль повідомляє рушію свій внесок у нормативи (NPL, короткострокові
-   * зобов'язання). Викликається під час `setup`.
-   */
-  contributeToRatios(contributor: RatioContributor): void {
-    this.#ratioContributors.push(contributor);
-  }
-
-  /** Ініціалізація: `setup` усіх модулів у порядку оголошення. */
-  start(): void {
-    if (this.#started) throw new Error('Simulation.start() вже викликано');
-    this.#started = true;
-    this.#week = 0;
-    for (const module of this.#modules) {
-      module.setup(this.#contextFor(module));
-    }
-    this.#week = -1;
-  }
-
-  /** Виконує один тижневий такт і повертає звіт тижня. */
-  tick(): WeekReport {
-    if (!this.#started) this.start();
-    if (!this.state.isAlive) {
-      throw new Error(`Симуляцію завершено: ${this.state.gameOverReason ?? 'невідома причина'}`);
-    }
-    this.#week += 1;
-    const week = this.#week;
-    const date = this.calendar.dateAt(week);
-    const logsBefore = this.#logs.length;
-
-    // 1. Макроекономіка тижня.
-    const previous = this.#macro;
-    this.#macro = this.#macroProvider.at(week, this.calendar);
-    const macroEvent: MacroUpdatedEvent = {
-      type: CoreEvents.macroUpdated,
-      date,
-      macro: this.#macro,
-      previous,
-    };
-    this.bus.emit(macroEvent);
-
-    // 2-5. Фази такту.
-    for (const phase of [
-      CoreEvents.weekBegin,
-      CoreEvents.weekMain,
-      CoreEvents.weekAccrual,
-      CoreEvents.weekTreasury,
-      CoreEvents.weekEnd,
-    ] as const) {
-      const event: WeekEvent = { type: phase, date };
-      this.bus.emit(event);
-    }
-
-    // Закриття періодів.
-    if (this.calendar.isMonthEnd(week)) {
-      this.#emitPeriod(CoreEvents.monthEnd, week);
-      if (this.calendar.isQuarterEnd(week)) this.#emitPeriod(CoreEvents.quarterEnd, week);
-      if (this.calendar.isYearEnd(week)) {
-        this.#emitPeriod(CoreEvents.yearEnd, week);
-        this.#closeFinancialYear(week);
-      }
-    }
-
-    const ratios = this.ratios();
-    for (const breach of ratios.breaches) {
-      this.bus.emit({ type: CoreEvents.ratioBreached, date, breach } as SimEvent & {
-        date: typeof date;
-        breach: (typeof ratios.breaches)[number];
-      });
-      this.#pushLog({
-        week,
-        date,
-        source: 'nbu',
-        severity: 'critical',
-        message: `${breach.message}: фактично ${(breach.actual * 100).toFixed(2)}%, вимога ${(breach.required * 100).toFixed(2)}%`,
-      });
-    }
-
-    this.#checkSolvency(week, ratios);
-
-    return {
-      week,
-      label: this.calendar.format(week),
-      macro: this.#macro,
-      balanceSheet: this.balanceSheet(),
-      ratios,
-      logs: this.#logs.slice(logsBefore),
-    };
-  }
-
-  /** Прокручує `count` тижнів, зупиняючись достроково при game over. */
-  run(count: number): WeekReport[] {
-    const reports: WeekReport[] = [];
-    for (let i = 0; i < count; i += 1) {
-      if (!this.state.isAlive) break;
-      reports.push(this.tick());
-    }
-    return reports;
-  }
-
-  #emitPeriod(type: PeriodEvent['type'], week: number): void {
-    const event: PeriodEvent = { type, date: this.calendar.dateAt(week) };
-    this.bus.emit(event);
-  }
-
-  /**
-   * Річне закриття: доходи та витрати згортаються на рахунок 5040, наступний
-   * звіт про фінрезультати починається з чистого аркуша.
-   */
-  #closeFinancialYear(week: number): void {
-    // Звіт за рік, що закривається, зберігаємо окремо: після згортання рахунків
-    // 6 і 7 класу відтворити його з Головної книги вже неможливо.
-    this.#annualStatements.push(this.incomeStatement());
-    const entry = this.journal.closeIncomeAndExpense(week);
-    if (entry) this.journal.post(entry);
-    this.#incomeStatementFrom = week + 1;
-  }
-
-  /** Звіти про фінрезультати за закриті роки, у хронологічному порядку. */
-  get annualStatements(): readonly IncomeStatement[] {
-    return this.#annualStatements;
-  }
-
-  /**
-   * Звіт за поточний незакритий період, а якщо він порожній (щойно відбулося
-   * річне закриття) — за останній закритий рік.
-   */
-  latestIncomeStatement(): IncomeStatement {
-    const current = this.incomeStatement();
-    if (current.operatingIncome.minor !== 0 || current.totalOperatingCost.minor !== 0) return current;
-    return this.#annualStatements[this.#annualStatements.length - 1] ?? current;
-  }
-
-  #collectRatioInputs(): RatioInputs {
-    const npl: Money[] = [];
-    const shortTermLiabilities: Money[] = [];
-    const shortTermAssets: Money[] = [];
-    for (const contributor of this.#ratioContributors) {
-      const contribution = contributor();
-      if (contribution.nonPerformingLoans) npl.push(contribution.nonPerformingLoans);
-      if (contribution.shortTermLiabilities) shortTermLiabilities.push(contribution.shortTermLiabilities);
-      if (contribution.shortTermAssets) shortTermAssets.push(contribution.shortTermAssets);
-    }
-    const rates = this.fxRates;
-    // Якщо жоден модуль не веде строкові пасиви, за знаменник Н6 беремо кошти
-    // клієнтів до запитання — вони можуть піти будь-якої секунди.
-    const fallbackShortTerm = sum(
-      [
-        this.journal.balanceIn(ACC.currentAccountsRetail, 'UAH', rates),
-        this.journal.balanceIn(ACC.currentAccountsCorporate, 'UAH', rates),
-        this.journal.balanceIn(ACC.termDepositsRetail, 'UAH', rates),
-        this.journal.balanceIn(ACC.termDepositsCorporate, 'UAH', rates),
-      ],
-      'UAH',
-    );
-    const inputs: RatioInputs = {
-      nonPerformingLoans: sum(npl, 'UAH'),
-      shortTermLiabilities:
-        shortTermLiabilities.length > 0 ? sum(shortTermLiabilities, 'UAH') : fallbackShortTerm,
-      ...(shortTermAssets.length > 0 ? { shortTermAssets: sum(shortTermAssets, 'UAH') } : {}),
-    };
-    return inputs;
-  }
-
-  ratios(): PrudentialRatios {
-    return buildPrudentialRatios(this.journal, this.#collectRatioInputs(), this.fxRates);
-  }
-
-  balanceSheet(): BalanceSheet {
-    return buildBalanceSheet(this.journal, this.week, this.fxRates);
-  }
-
-  incomeStatement(): IncomeStatement {
-    return buildIncomeStatement(
-      this.journal,
-      this.#incomeStatementFrom,
-      this.week,
-      this.fxRates,
-      this.#macro.profitTaxRate,
-    );
-  }
-
-  periodReport(): PeriodReport {
-    return {
-      week: this.week,
-      label: this.calendar.format(this.week),
-      balanceSheet: this.balanceSheet(),
-      incomeStatement: this.incomeStatement(),
-      ratios: this.ratios(),
-    };
-  }
-
-  /**
-   * Умови програшу, які перевіряє саме ядро: від'ємний капітал та вичерпана
-   * ліквідність. Невиконання KPI акціонерів — зона відповідальності
-   * відповідного модуля, він публікує `core:game-over` сам.
-   */
-  #checkSolvency(week: number, ratios: PrudentialRatios): void {
-    const date = this.calendar.dateAt(week);
-    if (ratios.regulatoryCapital.minor < 0) {
-      this.#gameOver(week, 'capital', `Капітал банку від'ємний (${formatMoney(ratios.regulatoryCapital)}) — НБУ визнає банк неплатоспроможним`);
-      return;
-    }
-    const rates = this.fxRates;
-    const nostro = this.journal.balanceIn(ACC.nostroNbu, 'UAH', rates);
-    if (nostro.minor < 0) {
-      const shortfall = zero('UAH');
-      this.bus.emit({
-        type: CoreEvents.liquidityShortfall,
-        date,
-        shortfall: { ...shortfall, minor: -nostro.minor },
-      } as SimEvent);
-      this.#gameOver(
-        week,
-        'liquidity',
-        `Кореспондентський рахунок в НБУ пішов у мінус на ${formatMoney({ minor: -nostro.minor, currency: 'UAH' })} — банк не виконує платежі клієнтів`,
-      );
-    }
-  }
-
-  #gameOver(week: number, reason: GameOverEvent['reason'], message: string): void {
-    if (!this.state.isAlive) return;
-    this.state.endGame(message);
-    const event: GameOverEvent = { type: CoreEvents.gameOver, date: this.calendar.dateAt(week), reason, message };
-    this.#pushLog({ week, date: event.date, source: 'core', severity: 'critical', message });
-    this.bus.emit(event);
-  }
-
-  #pushLog(record: LogRecord): void {
-    this.#logs.push(record);
-    if (this.#logs.length > this.#logLimit) {
-      this.#logs.splice(0, this.#logs.length - this.#logLimit);
-    }
+    return new Map<Currency, number>([['UAH', 1], ['USD', this.#macro.fx.USD], ['EUR', this.#macro.fx.EUR]]);
   }
 
   get logs(): readonly LogRecord[] {
     return this.#logs;
   }
 
+  get commandLog(): readonly LoggedCommand[] {
+    return this.#commandLog;
+  }
+
+  get openCases(): readonly OpenCase[] {
+    return this.#cases.map((c) => c.view);
+  }
+
+  balanceSheet(): BalanceSheet {
+    return buildBalanceSheet(this.journal, this.fxRates);
+  }
+
+  equity(): Money {
+    return this.balanceSheet().totalEquity;
+  }
+
+  incomeOver(weeks: number): IncomeStatement {
+    return this.#incomeSince(Math.max(0, this.#flowHistory.length - 1 - weeks));
+  }
+
+  incomeToDate(): IncomeStatement {
+    return this.#incomeSince(this.#yearStartTick);
+  }
+
+  /** Поточні обороти проти знімка: під час такту враховує вже проведене. */
+  #incomeSince(tick: number): IncomeStatement {
+    const from = this.#flowHistory[tick] ?? new Map<string, number>();
+    return buildIncomeStatement(flowsBetween(from, this.journal.flows()), Math.max(0, this.#ticks - tick));
+  }
+
+  ratios(): PrudentialRatios {
+    const parts = this.#ratioContributors.map((contributor) => contributor());
+    const total = (key: keyof RatioContribution): Money => sum(parts.map((p) => p[key] ?? zero()));
+    return buildPrudentialRatios(
+      this.journal,
+      {
+        nonPerformingLoans: total('nonPerformingLoans'),
+        stressedOutflow: total('stressedOutflow'),
+        requiredAllowance: total('requiredAllowance'),
+        largestExposure: parts.reduce((top, p) => max(top, p.largestExposure ?? zero()), zero()),
+      },
+      this.fxRates,
+    );
+  }
+
+  // --- Команди ------------------------------------------------------------
+
+  /** Чому команду зараз не можна виконати; `null` — можна. */
+  whyNot(command: Command): string | null {
+    if (!this.state.isAlive) return 'Гру завершено';
+    const spec = this.#commands.get(command.type);
+    if (!spec) return `Невідома команда "${command.type}"`;
+    if (!this.#running) {
+      const area = this.#areaOf(command, spec);
+      if (!this.state.granted.has(area)) return 'Це поза вашими повноваженнями';
+      if (this.state.delegated.has(area) && command.type !== DELEGATE) return 'Напрям доручено заступнику';
+    }
+    return spec.check?.(command.params) ?? null;
+  }
+
+  /** Справа належить до свого напряму, а не до команди, якою її закривають. */
+  #areaOf(command: Command, spec: CommandSpec): Area {
+    if (command.type === DELEGATE) return command.params['area'] as Area;
+    if (command.type !== RESOLVE_CASE) return spec.area;
+    return this.#cases.find((c) => c.view.id === command.params['id'])?.view.area ?? spec.area;
+  }
+
+  dispatch(command: Command): CommandResult {
+    const error = this.whyNot(command);
+    if (error !== null) return { ok: false, error };
+    (this.#commands.get(command.type) as CommandSpec).run(command.params);
+    if (!this.#running) this.#commandLog.push({ ...command, tick: this.#ticks });
+    return { ok: true };
+  }
+
+  // --- Час ----------------------------------------------------------------
+
+  tick(): void {
+    if (!this.state.isAlive) throw new Error('Симуляцію завершено');
+    this.#running = true;
+    try {
+      this.#runWeek(this.#ticks);
+    } finally {
+      this.#ticks += 1;
+      this.#running = false;
+      this.#flowHistory.push(this.journal.flows());
+    }
+  }
+
+  /** Прокручує до `count` тижнів; зупиняється, якщо гру завершено. */
+  run(count: number): void {
+    for (let i = 0; i < count && this.state.isAlive; i += 1) this.tick();
+  }
+
+  #runWeek(week: number): void {
+    const date = this.calendar.dateAt(week);
+    const previous = this.#macro;
+    this.#macro = this.#macroProvider.at(week, this.calendar);
+    const macroEvent: MacroUpdatedEvent = { type: CoreEvents.macroUpdated, date, macro: this.#macro, previous };
+    this.bus.emit(macroEvent);
+    this.#expireCases(week);
+
+    const phase = (type: (WeekEvent | PeriodEvent)['type']): void => {
+      if (this.state.isAlive) this.bus.emit({ type, date } as WeekEvent | PeriodEvent);
+    };
+    phase(CoreEvents.weekBegin);
+    phase(CoreEvents.weekMain);
+    phase(CoreEvents.weekAccrual);
+    if (this.calendar.isMonthEnd(week)) phase(CoreEvents.monthEnd);
+    phase(CoreEvents.weekTreasury);
+    phase(CoreEvents.weekEnd);
+    if (this.calendar.isQuarterEnd(week)) phase(CoreEvents.quarterEnd);
+    if (this.calendar.isYearEnd(week)) {
+      phase(CoreEvents.yearEnd);
+      this.#closeFinancialYear(week);
+    }
+  }
+
+  /** Доходи й витрати згортаються на 5040, минулий результат — на 5030. */
+  #closeFinancialYear(week: number): void {
+    const previous = this.journal.balance(ACC.currentYearResult);
+    if (previous.minor !== 0) {
+      const amount = { ...previous, minor: Math.abs(previous.minor) };
+      const sides = [debit(ACC.currentYearResult, amount), credit(ACC.retainedEarnings, amount)];
+      this.journal.post({
+        week,
+        source: 'ledger',
+        narrative: 'Перенесення результату на рахунок минулих років',
+        postings:
+          previous.minor > 0
+            ? sides
+            : [debit(ACC.retainedEarnings, amount), credit(ACC.currentYearResult, amount)],
+      });
+    }
+    const closing = this.journal.closeIncomeAndExpense(week);
+    if (closing) this.journal.post(closing);
+    this.#yearStartTick = week + 1;
+  }
+
+  // --- Справи -------------------------------------------------------------
+
+  #registerCoreCommands(): void {
+    const find = (id: unknown): PendingCase | undefined => this.#cases.find((c) => c.view.id === id);
+    this.#commands.set(RESOLVE_CASE, {
+      type: RESOLVE_CASE,
+      area: 'board',
+      check: ({ id, option }) => {
+        const pending = find(id);
+        if (!pending) return 'Цю справу вже закрито';
+        return pending.view.options.some((o) => o.id === option) ? null : 'Такого варіанта немає';
+      },
+      run: ({ id, option }) => this.#settle(find(id) as PendingCase, String(option), 'decision'),
+    });
+    this.#commands.set(DELEGATE, {
+      type: DELEGATE,
+      area: 'board',
+      run: ({ area, on }) => {
+        if (on === true) this.state.delegated.add(area as Area);
+        else this.state.delegated.delete(area as Area);
+      },
+    });
+  }
+
+  #settle(pending: PendingCase, option: string, how: 'decision' | 'timeout'): void {
+    this.#cases.splice(this.#cases.indexOf(pending), 1);
+    pending.resolve(option, how);
+  }
+
+  #expireCases(week: number): void {
+    for (const pending of this.#cases.filter((c) => c.view.expiresWeek <= week)) {
+      this.#log(week, 'core', `Без вашого рішення: «${pending.view.title}»`, 'warning');
+      this.#settle(pending, pending.view.fallback, 'timeout');
+    }
+  }
+
+  #openCase(spec: CaseSpec, resolve: CaseResolution): void {
+    for (const id of [spec.fallback, spec.advice?.option]) {
+      if (id !== undefined && !spec.options.some((o) => o.id === id)) {
+        throw new Error(`Справа "${spec.kind}": варіанта "${id}" немає серед доступних`);
+      }
+    }
+    const week = this.#ticks;
+    this.#cases.push({
+      // Справа, відкрита на тижні w зі строком 1, має бути вирішена до початку w+1.
+      view: { ...spec, id: this.#nextCaseId++, openedWeek: week, expiresWeek: week + Math.max(1, spec.deadline) },
+      resolve,
+    });
+  }
+
+  // --- Службове -----------------------------------------------------------
+
+  #assertDependencies(): void {
+    const ids = new Set(this.#modules.map((m) => m.id));
+    if (ids.size !== this.#modules.length) throw new Error('Simulation: у сценарії є модулі з однаковим id');
+    for (const module of this.#modules) {
+      for (const dependency of module.dependsOn ?? []) {
+        if (!ids.has(dependency)) {
+          throw new Error(`Модуль "${module.id}" потребує "${dependency}", але його немає у сценарії`);
+        }
+      }
+    }
+  }
+
+  #log(week: number, source: string, message: string, severity: LogRecord['severity']): void {
+    this.#logs.push({ week, source, severity, message });
+    if (this.#logs.length > this.#logLimit) this.#logs.splice(0, this.#logs.length - this.#logLimit);
+  }
+
   #contextFor(module: SimModule): SimContext {
-    const simulation = this;
-    const rng = Rng.forStream(this.#seed, module.id);
+    // Гетери контексту мають бачити симуляцію, а не самі себе.
+    // eslint-disable-next-line @typescript-eslint/no-this-alias
+    const sim = this;
+    const post: SimContext['post'] = (narrative, ...postings) => {
+      const meaningful = postings.filter((p) => p.amount.minor !== 0);
+      if (meaningful.length === 0) return null;
+      return sim.journal.post({ week: sim.week, narrative, source: module.id, postings: meaningful });
+    };
     return {
-      bus: this.bus,
-      journal: this.journal,
-      calendar: this.calendar,
-      state: this.state,
-      rng,
-      get week(): number {
-        return simulation.week;
+      bus: sim.bus,
+      journal: sim.journal,
+      calendar: sim.calendar,
+      state: sim.state,
+      rng: Rng.forStream(sim.#seed, module.id),
+      get week() {
+        return sim.week;
       },
       get date() {
-        return simulation.calendar.dateAt(simulation.week);
+        return sim.date;
       },
-      get macro(): MacroState {
-        return simulation.#macro;
+      get macro() {
+        return sim.#macro;
       },
-      post({ narrative, postings }: { narrative: string; postings: readonly Posting[] }): JournalEntry {
-        return simulation.journal.post({
-          week: simulation.week,
-          narrative,
-          source: module.id,
-          postings,
-        });
+      get openCases() {
+        return sim.openCases;
       },
-      emit<E extends SimEvent>(event: E): void {
-        simulation.bus.emit(event);
+      ratios: () => sim.ratios(),
+      incomeOver: (weeks) => sim.incomeOver(weeks),
+      incomeToDate: () => sim.incomeToDate(),
+      equity: () => sim.equity(),
+      post,
+      postFxResult(narrative, { currency, amount, account, resultAccount, kind }) {
+        const uah = convert(amount, 'UAH', sim.#macro.fx[currency]);
+        if (kind === 'income') {
+          post(narrative, debit(account, amount), credit(ACC.fxPosition, amount));
+          post(narrative, debit(ACC.fxPositionUah, uah), credit(resultAccount, uah));
+        } else {
+          post(narrative, debit(ACC.fxPosition, amount), credit(account, amount));
+          post(narrative, debit(resultAccount, uah), credit(ACC.fxPositionUah, uah));
+        }
       },
-      contributeToRatios(contribution: () => RatioContribution): void {
-        simulation.#ratioContributors.push(contribution);
+      emit: <E extends SimEvent>(event: E) => sim.bus.emit(event),
+      log: (message, severity = 'info') => sim.#log(sim.week, module.id, message, severity),
+      contributeToRatios: (contribution) => void sim.#ratioContributors.push(contribution),
+      registerCommand(spec) {
+        if (sim.#commands.has(spec.type)) throw new Error(`Команду "${spec.type}" вже зареєстровано`);
+        sim.#commands.set(spec.type, spec);
       },
-      log(message: string, severity: LogSeverity = 'info'): void {
-        simulation.#pushLog({
-          week: simulation.week,
-          date: simulation.calendar.dateAt(simulation.week),
-          source: module.id,
-          severity,
-          message,
-        });
+      dispatch: (command) => sim.dispatch(command),
+      openCase: (spec, resolve) => sim.#openCase(spec, resolve),
+      gameOver(outcome) {
+        if (!sim.state.isAlive) return;
+        sim.state.finish({ ...outcome, week: sim.week });
+        sim.#log(sim.week, module.id, outcome.message, outcome.kind === 'defeat' ? 'critical' : 'success');
       },
     };
   }
-
-  /** Контекст для коду поза модулями (сценарій, тести, консольні команди). */
-  contextFor(moduleId: string): SimContext {
-    const module = this.#modules.find((m) => m.id === moduleId);
-    if (!module) throw new Error(`Модуль "${moduleId}" не зареєстровано у сценарії`);
-    return this.#contextFor(module);
-  }
 }
-
-export { PRIORITY };

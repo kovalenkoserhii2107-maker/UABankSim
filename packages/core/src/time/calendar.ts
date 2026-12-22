@@ -17,6 +17,11 @@ export const MONTHS_IN_YEAR = 12;
 export const WEEKS_IN_QUARTER = WEEKS_IN_MONTH * MONTHS_IN_QUARTER;
 export const WEEKS_IN_YEAR = WEEKS_IN_MONTH * MONTHS_IN_YEAR;
 
+export const MONTH_NAMES = [
+  'січень', 'лютий', 'березень', 'квітень', 'травень', 'червень',
+  'липень', 'серпень', 'вересень', 'жовтень', 'листопад', 'грудень',
+] as const;
+
 export interface GameDate {
   /** Календарний рік, напр. 2014. */
   readonly year: number;
@@ -91,9 +96,15 @@ export class GameCalendar {
     return months * WEEKS_IN_MONTH;
   }
 
-  /** Форматування для логів та UI: `2022-03 (тиждень 2)`. */
+  /** Дата для людей: `березень 2022, тиждень 2`. */
   format(absoluteWeek: number): string {
     const d = this.dateAt(absoluteWeek);
-    return `${d.year}-${String(d.month).padStart(2, '0')} (тиждень ${d.weekOfMonth})`;
+    return `${MONTH_NAMES[d.month - 1]} ${d.year}, тиждень ${d.weekOfMonth}`;
+  }
+
+  /** Стисло, для осей графіків: `03.2022`. */
+  formatShort(absoluteWeek: number): string {
+    const d = this.dateAt(absoluteWeek);
+    return `${String(d.month).padStart(2, '0')}.${d.year}`;
   }
 }

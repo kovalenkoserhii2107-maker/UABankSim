@@ -1,105 +1,96 @@
 /**
- * Контракт продуктового модуля.
+ * Контракт модуля.
  *
- * Ядро не знає, що таке депозит, картка чи броньований автомобіль. Воно вміє
- * рахувати час, вести Головну книгу і розносити події. Усе інше — модулі, які
- * реєструються у сценарії й спілкуються через шину.
+ * Ядро вміє рахувати час, вести Головну книгу, розносити події, приймати команди
+ * й відкривати справи. Усе інше — модулі. Правила для кожного:
  *
- * Правила, яких дотримується кожен модуль:
- *   1. Стан модуля живе у власному зрізі `SimulationState`, а не в ядрі.
- *   2. Гроші рухаються лише через `ctx.post(...)` — прямої зміни сальдо немає.
- *   3. Випадковість береться з `ctx.rng`, а не з `Math.random`, інакше зникає
- *      відтворюваність симуляції.
+ *   1. Гроші рухаються лише через `ctx.post(...)`.
+ *   2. Модуль змінює тільки власний зріз стану. Чужий — читає через експортовані
+ *      чисті функції, а вплинути на сусіда може подією або командою.
+ *   3. Випадковість — тільки з `ctx.rng`, інакше збереження не відтвориться.
  */
 
+import type { CaseResolution, CaseSpec, OpenCase } from './cases.ts';
+import type { Command, CommandResult, CommandSpec } from './commands.ts';
 import type { EventBus, SimEvent } from './events/bus.ts';
 import type { MacroState } from './events/types.ts';
-import type { Journal, JournalEntry } from './ledger/journal.ts';
-import type { Money } from './money.ts';
-import type { SimulationState } from './state.ts';
+import type { Journal, JournalEntry, Posting } from './ledger/journal.ts';
+import type { IncomeStatement, PrudentialRatios } from './ledger/reports.ts';
+import type { Currency, Money } from './money.ts';
+import type { GameOutcome, SimulationState } from './state.ts';
 import type { GameCalendar, GameDate } from './time/calendar.ts';
 import type { Rng } from './util/rng.ts';
 
-export interface PostOptions {
-  /** Опис проводки для журналу операцій. */
-  readonly narrative: string;
-  readonly postings: readonly import('./ledger/journal.ts').Posting[];
-}
-
-/** Усе, що модуль отримує від рушія. */
-export interface SimContext {
-  readonly bus: EventBus;
-  readonly journal: Journal;
-  readonly calendar: GameCalendar;
-  readonly state: SimulationState;
-  /** Потік випадковості, виділений саме цьому модулю. */
-  readonly rng: Rng;
-  /** Поточний абсолютний тиждень. */
-  readonly week: number;
-  readonly date: GameDate;
-  /** Макроекономіка поточного тижня. */
-  readonly macro: MacroState;
-  /** Записати проводку від імені модуля. */
-  post(options: PostOptions): JournalEntry;
-  /** Опублікувати подію. */
-  emit<E extends SimEvent>(event: E): void;
-  /** Повідомлення в стрічку подій для гравця. */
-  log(message: string, severity?: LogSeverity): void;
-  /**
-   * Повідомити рушію, як цей модуль впливає на нормативи. Ядро не знає, що таке
-   * NPL чи строковий пасив, тому запитує це в того, хто веде відповідний портфель.
-   * Викликається один раз у `setup`.
-   */
-  contributeToRatios(contribution: () => RatioContribution): void;
-}
-
-/** Внесок модуля у розрахунок пруденційних нормативів. */
+/** Внесок модуля у нормативи: те, чого не видно із сальдо рахунків. */
 export interface RatioContribution {
-  /** Непрацюючі кредити (прострочення 90+). */
   readonly nonPerformingLoans?: Money;
-  /** Зобов'язання з погашенням до року — знаменник Н6. */
-  readonly shortTermLiabilities?: Money;
-  /** Ліквідні активи з погашенням до року — чисельник Н6. */
-  readonly shortTermAssets?: Money;
+  /** Очікуваний відплив коштів за 30 днів у стресі — знаменник LCR. */
+  readonly stressedOutflow?: Money;
+  /** Найбільша заборгованість одного контрагента — чисельник Н7. */
+  readonly largestExposure?: Money;
+  /** Скільки резерву вимагає модель очікуваних збитків. */
+  readonly requiredAllowance?: Money;
 }
 
 export type LogSeverity = 'info' | 'warning' | 'critical' | 'success';
 
 export interface LogRecord {
   readonly week: number;
-  readonly date: GameDate;
   readonly source: string;
   readonly severity: LogSeverity;
   readonly message: string;
 }
 
-export interface SimModule {
-  /** Унікальний ідентифікатор, він же джерело проводок і потік ГПСЧ. */
-  readonly id: string;
-  /** Людська назва для UI. */
-  readonly title: string;
-  /**
-   * Модулі, без яких цей не працює. Рушій перевіряє їх наявність під час
-   * складання сценарію і кидає помилку одразу, а не на 40-му тижні.
-   */
-  readonly dependsOn?: readonly string[];
-  /**
-   * Реєстрація підписок і початкового стану. Викликається один раз до першого
-   * такту. Проводки тут дозволені — саме так модуль формує стартовий баланс.
-   */
-  setup(ctx: SimContext): void;
-  /** Необов'язкове прибирання — для модулів, які можна вимкнути під час гри. */
-  teardown?(ctx: SimContext): void;
+/** Читання показників банку. Нічого не змінює. */
+export interface SimView {
+  readonly journal: Journal;
+  readonly calendar: GameCalendar;
+  readonly state: SimulationState;
+  readonly week: number;
+  readonly date: GameDate;
+  readonly macro: MacroState;
+  ratios(): PrudentialRatios;
+  /** Фінрезультат за останні `weeks` тижнів. */
+  incomeOver(weeks: number): IncomeStatement;
+  /** Фінрезультат з початку фінансового року. */
+  incomeToDate(): IncomeStatement;
+  /** Капітал банку, включно з незакритим результатом періоду. */
+  equity(): Money;
 }
 
-/** Базовий клас із зручностями; наслідування не обов'язкове. */
-export abstract class BaseModule implements SimModule {
-  abstract readonly id: string;
-  abstract readonly title: string;
-  abstract setup(ctx: SimContext): void;
+export interface SimContext extends SimView {
+  readonly bus: EventBus;
+  readonly rng: Rng;
+  /** Проводка від імені модуля. Нульові рядки відкидаються; порожня не проводиться. */
+  post(narrative: string, ...postings: readonly Posting[]): JournalEntry | null;
+  /**
+   * Дохід або витрата у валюті: валютна нога йде через позицію 3800, гривнева —
+   * через 3801, а результат завжди визнається в гривні за курсом дня.
+   */
+  postFxResult(
+    narrative: string,
+    options: {
+      readonly currency: Exclude<Currency, 'UAH'>;
+      readonly amount: Money;
+      readonly account: string;
+      readonly resultAccount: string;
+      readonly kind: 'income' | 'expense';
+    },
+  ): void;
+  emit<E extends SimEvent>(event: E): void;
+  log(message: string, severity?: LogSeverity): void;
+  contributeToRatios(contribution: () => RatioContribution): void;
+  registerCommand(spec: CommandSpec): void;
+  dispatch(command: Command): CommandResult;
+  openCase(spec: CaseSpec, resolve: CaseResolution): void;
+  readonly openCases: readonly OpenCase[];
+  gameOver(outcome: Omit<GameOutcome, 'week'>): void;
+}
 
-  /** Сума, обмежена нулем знизу — типова перевірка перед проводкою. */
-  protected static positive(amount: Money): boolean {
-    return amount.minor > 0;
-  }
+export interface SimModule {
+  /** Ідентифікатор: джерело проводок і потік випадковості. */
+  readonly id: string;
+  readonly dependsOn?: readonly string[];
+  /** Підписки, команди, стартовий стан. Викликається один раз до першого такту. */
+  setup(ctx: SimContext): void;
 }

@@ -6,7 +6,6 @@
  * пакетах і публікують їх у ту саму шину — ядро про них не знає і знати не має.
  */
 
-import type { Money } from '../money.ts';
 import type { GameDate } from '../time/calendar.ts';
 import type { SimEvent } from './bus.ts';
 
@@ -21,10 +20,6 @@ export const CoreEvents = {
   quarterEnd: 'core:quarter-end',
   yearEnd: 'core:year-end',
   macroUpdated: 'core:macro-updated',
-  ratiosCalculated: 'core:ratios-calculated',
-  ratioBreached: 'core:ratio-breached',
-  liquidityShortfall: 'core:liquidity-shortfall',
-  gameOver: 'core:game-over',
 } as const;
 
 export interface WeekEvent extends SimEvent {
@@ -42,50 +37,44 @@ export interface PeriodEvent extends SimEvent {
   readonly date: GameDate;
 }
 
-/** Макроекономічні параметри тижня — стан ринку, у якому працює банк. */
+/** Макроекономіка тижня — ринок, у якому працює банк. Усі ставки — частки одиниці. */
 export interface MacroState {
-  /** Облікова ставка НБУ, десятковий дріб (0.25 = 25%). */
+  /** Облікова ставка НБУ. */
   readonly keyRate: number;
   /** Річна інфляція. */
   readonly inflation: number;
   /** Офіційний курс, гривень за одиницю валюти. */
   readonly fx: Readonly<Record<'USD' | 'EUR', number>>;
-  /** Середньоринкова ставка за строковими депозитами фізосіб. */
-  readonly marketDepositRate: number;
-  /** Середньоринкова ставка за кредитами готівкою. */
-  readonly marketLoanRate: number;
-  /** Норматив обов'язкового резервування за коштами до запитання. */
-  readonly reserveRequirement: number;
-  /** Ставка за депозитними сертифікатами НБУ. */
+  /** Середня ринкова ставка за гривневими строковими вкладами населення. */
+  readonly depositRate: number;
+  /** Те саме для вкладів у доларах. */
+  readonly depositRateUsd: number;
+  /** Середня ринкова ставка за кредитами готівкою. */
+  readonly retailLoanRate: number;
+  /** Середня ставка за кредитами бізнесу. */
+  readonly corporateLoanRate: number;
+  /** Скільки приносить долар на коррахунку в іноземному банку. */
+  readonly nostroRateUsd: number;
   readonly certificateRate: number;
-  /** Дохідність ОВДП. */
   readonly bondYield: number;
-  /** Ставка податку на прибуток банків, чинна в цьому періоді. */
+  /** Норматив обов'язкових резервів за гривневими коштами на вимогу. */
+  readonly reserveRequirement: number;
+  /** Те саме за коштами в іноземній валюті. */
+  readonly reserveRequirementFx: number;
   readonly profitTaxRate: number;
-  /**
-   * Індекс стресу 0..1: 0 — спокійний ринок, 1 — гострий етап кризи.
-   * Впливає на схильність вкладників забирати кошти і на дефолтність позичальників.
-   */
+  /** 0 — спокійний ринок, 1 — гострий етап кризи. */
   readonly stress: number;
+  /** Частка часу без електрики, 0..1. */
+  readonly blackout: number;
+  /** Номінальний розмір ринку відносно 2021 року. */
+  readonly marketSize: number;
+  /** НБУ тимчасово не карає за порушення нормативів (воєнний стан). */
+  readonly forbearance: boolean;
 }
 
 export interface MacroUpdatedEvent extends SimEvent {
   readonly type: typeof CoreEvents.macroUpdated;
   readonly date: GameDate;
   readonly macro: MacroState;
-  readonly previous: MacroState | null;
-}
-
-export interface LiquidityShortfallEvent extends SimEvent {
-  readonly type: typeof CoreEvents.liquidityShortfall;
-  readonly date: GameDate;
-  /** Скільки гривень бракує на кореспондентському рахунку. */
-  readonly shortfall: Money;
-}
-
-export interface GameOverEvent extends SimEvent {
-  readonly type: typeof CoreEvents.gameOver;
-  readonly date: GameDate;
-  readonly reason: 'capital' | 'liquidity' | 'shareholders' | 'licence';
-  readonly message: string;
+  readonly previous: MacroState;
 }
