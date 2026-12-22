@@ -1,14 +1,55 @@
-/** НБУ і ризики, звітність. */
+/** Рада і НБУ: чого від вас чекають. Звіти: бухгалтерія без прикрас. */
 
-import { RATIO_LIMITS, WEEKS_IN_YEAR, reportLineTitle, type Money } from '@uabanksim/core';
-import { RECAPITALISATION_WEEKS, STANCES, camels, fxLicenceSuspended, regulatorState, type Stance } from '@uabanksim/modules';
+import { RATIO_LIMITS, WEEKS_IN_YEAR, reportLineTitle, type Money, type Simulation } from '@uabanksim/core';
+import {
+  KPI_TITLES,
+  RECAPITALISATION_WEEKS,
+  STANCES,
+  boardState,
+  camels,
+  fxLicenceSuspended,
+  isUpperBound,
+  kpiActive,
+  kpiMet,
+  kpiValue,
+  regulatorState,
+  type CareerState,
+  type KpiId,
+  type Stance,
+} from '@uabanksim/modules';
 import { chart } from '../charts.ts';
-import { leverHtml } from '../levers.ts';
+import { lcrText } from '../health.ts';
+import { choiceHtml } from '../levers.ts';
 import type { Session } from '../session.ts';
 import { badge, decimal, esc, facts, percent, ratioText, uah, weeksText, type Tone } from '../text.ts';
-import { areaBar, section, table } from './common.ts';
+import { areaBar, capitalForm, section, table } from './common.ts';
 
-export function risk({ sim, history }: Session): string {
+// --- Рада ----------------------------------------------------------------------------
+
+const kpiText = (id: KpiId, value: number): string => (id === 'h2' ? ratioText(value) : id === 'lcr' ? lcrText(value) : percent(value));
+
+function plan(sim: Simulation): string {
+  const board = boardState(sim);
+  const quarter = board.reviews.length + 1;
+  const rows = board.kpis
+    .filter((k) => kpiActive(k, quarter))
+    .map((k) => {
+      const value = kpiValue(sim, k.id);
+      const met = kpiMet(k, value);
+      return `<li class="goal goal--${met ? 'good' : 'bad'}"><span>${esc(KPI_TITLES[k.id])}</span><b>${esc(kpiText(k.id, value))}</b><small>треба ${isUpperBound(k.id) ? 'до' : 'від'} ${esc(percent(k.target, 0))}</small>${badge(met ? 'good' : 'bad', met ? 'виконано' : 'нижче плану')}</li>`;
+    })
+    .join('');
+  const soon = board.kpis
+    .filter((k) => (k.fromQuarter ?? 1) > quarter)
+    .map((k) => `${KPI_TITLES[k.id]} — ${isUpperBound(k.id) ? 'не більше' : 'від'} ${percent(k.target, 0)} з ${k.fromQuarter ?? 1}-го кварталу`)
+    .join('; ');
+  const career = sim.state.hasSlice('career') ? sim.state.slice<CareerState>('career') : null;
+  return `${career ? `<p class="hint">Ваша посада: ${esc(career.ranks[career.rank] ?? '')}.</p>` : ''}<ul class="goals">${rows}</ul>${soon ? `<p class="hint">Згодом: ${esc(soon)}.</p>` : ''}<p class="hint">Рада підбиває підсумок щокварталу. Виконані пункти додають довіри, невиконані — забирають.</p>${capitalForm(sim)}`;
+}
+
+// --- НБУ -----------------------------------------------------------------------------
+
+export function board({ sim, history }: Session): string {
   const r = sim.ratios();
   const { grades, total } = camels(sim);
   const state = regulatorState(sim);
@@ -18,7 +59,7 @@ export function risk({ sim, history }: Session): string {
     ['Н1. Регулятивний капітал', esc(uah(r.regulatoryCapital)), `від ${RATIO_LIMITS.h1MinCapitalMln} млн ₴`, has('H1')],
     ['Н2. Капітал до ризикових активів', esc(ratioText(r.h2)), `від ${percent(RATIO_LIMITS.h2Min, 0)}`, has('H2')],
     ['Н7. Найбільший позичальник', esc(percent(r.h7)), `до ${percent(RATIO_LIMITS.h7Max, 0)} капіталу`, has('H7')],
-    ['LCR. Покриття відпливу', esc(r.lcr > 9.99 ? 'понад 1000%' : percent(r.lcr, 0)), `від ${percent(RATIO_LIMITS.lcrMin, 0)}`, has('LCR')],
+    ['LCR. Покриття відпливу', esc(lcrText(r.lcr)), `від ${percent(RATIO_LIMITS.lcrMin, 0)}`, has('LCR')],
     ['Валютна позиція', esc(percent(r.fxPositionRatio)), `до ±${percent(RATIO_LIMITS.fxPositionMax, 0)} капіталу`, has('FX')],
   ];
   const tone = (score: number): Tone => (score <= 2 ? 'good' : score === 3 ? 'warn' : 'bad');
@@ -31,13 +72,14 @@ export function risk({ sim, history }: Session): string {
     .join('');
   const { macro } = sim;
   const label = (i: number): string => sim.calendar.formatShort(history[i]?.week ?? 0);
-  return `${areaBar(sim, 'risk')}
+  return `${section('План ради', plan(sim))}
+    <h2 class="part-title">НБУ і ризики</h2>${areaBar(sim, 'risk')}
     ${macro.forbearance ? '<p class="notice">Воєнний стан: НБУ не штрафує за нормативи й не приходить з перевірками до лютого 2023 року.</p>' : ''}
     ${state.weeksUndercapitalised > 0 ? `<p class="notice notice--bad">Капіталу бракує вже ${weeksText(state.weeksUndercapitalised)}. На ${RECAPITALISATION_WEEKS + 1}-й НБУ відкличе ліцензію.</p>` : ''}
     ${fxLicenceSuspended(sim) ? '<p class="notice notice--bad">Валютну ліцензію призупинено: позицію можна лише закривати.</p>' : ''}
-    ${section('Нормативи НБУ', table(['Норматив', 'Зараз', 'Вимога', 'Стан'], ratios))}
+    ${section('Нормативи', table(['Норматив', 'Зараз', 'Вимога', 'Стан'], ratios, 'fold'))}
     <div class="halves">
-      ${section('Резерви', `${leverHtml(sim, 'prudence')}${facts([
+      ${section('Резерви', `${choiceHtml(sim, 'prudence')}${facts([
         ['Потрібно за моделлю', uah(r.requiredAllowance)],
         ['Сформовано', uah(r.allowance)],
         ['Не платять', `${uah(r.nonPerformingLoans)}, ${percent(r.nplRatio)}`],

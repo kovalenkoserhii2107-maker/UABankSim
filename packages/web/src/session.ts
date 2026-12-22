@@ -16,6 +16,7 @@ import {
   type ScenarioId,
 } from '@uabanksim/data';
 import { boardState, delegateEverything, depositsState, valueCreated } from '@uabanksim/modules';
+import { flowValues, type NodeId } from './flow.ts';
 
 export interface Sample {
   readonly week: number;
@@ -26,6 +27,13 @@ export interface Sample {
   readonly clients: number;
   readonly usd: number;
   readonly keyRate: number;
+  readonly h2: number;
+  readonly lcr: number;
+  readonly confidence: number;
+  readonly reputation: number;
+  readonly panic: number;
+  readonly attention: number;
+  readonly stress: number;
 }
 
 export interface Session {
@@ -37,6 +45,8 @@ export interface Session {
   readonly entries: JournalEntry[];
   /** Новини останнього ходу. */
   fresh: readonly LogRecord[];
+  /** Баланс на початку останнього ходу: з ним порівнюємо потік грошей. */
+  before: ReadonlyMap<NodeId, number> | null;
 }
 
 const STORAGE_KEY = 'uabanksim.v2';
@@ -49,15 +59,24 @@ export function clientFunds(sim: Simulation): number {
 }
 
 function sample(sim: Simulation): Sample {
+  const ratios = sim.ratios();
+  const { clients, panic } = depositsState(sim);
   return {
     week: sim.ticks,
     equity: toMln(sim.equity()),
     profit: toMln(sim.incomeOver(4).netProfit),
     deposits: clientFunds(sim),
-    loans: toMln(sim.ratios().grossLoans),
-    clients: depositsState(sim).clients,
+    loans: toMln(ratios.grossLoans),
+    clients,
     usd: sim.macro.fx.USD,
     keyRate: sim.macro.keyRate,
+    h2: ratios.h2,
+    lcr: ratios.lcr,
+    confidence: boardState(sim).confidence,
+    reputation: sim.state.reputation,
+    panic,
+    attention: sim.state.regulatorAttention,
+    stress: sim.macro.stress,
   };
 }
 
@@ -77,7 +96,7 @@ export const newSeed = (): number => (crypto.getRandomValues(new Uint32Array(1))
 
 export function startSession(id: ScenarioId, seed = newSeed()): Session {
   const sim = createSimulation(id, { seed });
-  return { sim, scenario: SCENARIOS[id], seed, history: [sample(sim)], entries: recordEntries(sim), fresh: [] };
+  return { sim, scenario: SCENARIOS[id], seed, history: [sample(sim)], entries: recordEntries(sim), fresh: [], before: null };
 }
 
 export function restoreSession(saved: SavedGame): Session {
@@ -87,25 +106,32 @@ export function restoreSession(saved: SavedGame): Session {
     if (history.length === 0) entries = recordEntries(s);
     history.push(sample(s));
   });
-  return { sim, scenario: SCENARIOS[saved.scenario], seed: saved.seed, history, entries, fresh: sim.logs.filter((l) => l.week >= sim.week - 1) };
+  return { sim, scenario: SCENARIOS[saved.scenario], seed: saved.seed, history, entries, fresh: sim.logs.filter((l) => l.week >= sim.week - 1), before: null };
 }
 
 export const snapshot = (session: Session): SavedGame => saveGame(session.scenario.id, session.seed, session.sim);
 
-/** Проживає до `weeks` тижнів, але спиняється, щойно потрібна людина. */
-export function advance(session: Session, weeks: number): void {
+/** Хід — від натискання кнопки до зупинки, скільки б тижнів він не тривав. */
+export interface Turn {
+  /** Проживає тиждень; `false` — далі потрібна людина або гра скінчилась. */
+  step(): boolean;
+}
+
+export function beginTurn(session: Session): Turn {
   const { sim, history } = session;
   const seen = new Set(sim.logs);
   const known = new Set(sim.openCases.map((c) => c.id));
-  for (let i = 0; i < weeks && sim.state.isAlive; i += 1) {
-    sim.tick();
-    history.push(sample(sim));
-    const news = sim.logs.filter((l) => !seen.has(l));
-    const waiting = sim.openCases.some((c) => !known.has(c.id) && !sim.state.isDeputised(c.area));
-    const expiring = sim.openCases.some((c) => !sim.state.isDeputised(c.area) && c.expiresWeek <= sim.ticks);
-    if (waiting || expiring || news.some((l) => l.severity === 'critical')) break;
-  }
-  session.fresh = sim.logs.filter((l) => !seen.has(l));
+  session.before = flowValues(sim);
+  return {
+    step() {
+      if (!sim.state.isAlive) return false;
+      sim.tick();
+      history.push(sample(sim));
+      session.fresh = sim.logs.filter((l) => !seen.has(l));
+      const waiting = sim.openCases.some((c) => !sim.state.isDeputised(c.area) && (!known.has(c.id) || c.expiresWeek <= sim.ticks));
+      return sim.state.isAlive && !waiting && !session.fresh.some((l) => l.severity === 'critical');
+    },
+  };
 }
 
 // --- Збереження в браузері ------------------------------------------------------

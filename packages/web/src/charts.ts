@@ -45,7 +45,8 @@ export function mountCharts(root: HTMLElement): void {
 }
 
 function niceTicks(low: number, high: number): number[] {
-  const span = high - low || Math.abs(high) || 1;
+  if (low === high) high += Math.abs(high) * 0.1 || 1;
+  const span = high - low;
   const raw = span / 4;
   const power = Math.pow(10, Math.floor(Math.log10(raw)));
   const step = [1, 2, 2.5, 5, 10].map((m) => m * power).find((s) => s >= raw) ?? raw;

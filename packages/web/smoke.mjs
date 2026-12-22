@@ -42,52 +42,109 @@ async function begin(tab, scenario) {
   await tab.waitForSelector('.top');
 }
 
-/** Живе `turns` ходів, відповідаючи на справи першим варіантом. */
-async function live(tab, turns, weeks = 4) {
+/** Живе `turns` тижнів, відповідаючи на справи першим варіантом. */
+async function live(tab, turns) {
   for (let i = 0; i < turns; i += 1) {
     while ((await tab.locator('.case .option').count()) > 0) await tab.locator('.case .option').first().click();
-    const next = tab.locator(`[data-do="advance"][data-value="${weeks}"]`);
+    const next = tab.locator('#step-week');
     if (await next.isDisabled()) return;
     await next.click();
   }
 }
 
-const TABS = ['cabinet', 'retail', 'business', 'treasury', 'network', 'risk', 'reports'];
+const TABS = ['bank', 'map', 'board', 'reports'];
+const SHEETS = ['accounts', 'term', 'usd', 'firms', 'debts', 'capital', 'retail', 'corporate', 'nbu', 'bonds', 'foreign', 'cash', 'premises', 'profit'];
+const VITALS = ['h2', 'lcr', 'confidence', 'mood', 'attention', 'weather'];
+
+const openSheet = async (tab, id) => {
+  await tab.click(`#${id}`);
+  await tab.waitForSelector('#sheet');
+};
+const closeSheet = (tab) => tab.keyboard.press('Escape');
+
+/** Кожна панель відкривається, вміщується в екран і закривається. */
+async function visitSheets(tab, prefix) {
+  for (const id of [...SHEETS.map((s) => `node-${s}`), ...VITALS.map((v) => `vital-${v}`), 'open-team']) {
+    await openSheet(tab, id);
+    const wide = await tab.$eval('.sheet__body', (e) => e.scrollWidth - e.clientWidth);
+    assert.ok(wide <= 0, `${id}: панель їздить убік на ${wide}px`);
+    await tab.waitForTimeout(260);
+    await tab.screenshot({ path: `${shots}/${prefix}${id}.png` });
+    await closeSheet(tab);
+    assert.equal(await tab.locator('#sheet').count(), 0, `${id}: панель не закрилась`);
+    assert.equal(await tab.evaluate(() => document.activeElement?.id), id, 'фокус не повернувся на кнопку');
+  }
+}
 
 async function desktop() {
   const tab = await open({ viewport: { width: 1360, height: 900 }, colorScheme: 'light' });
+  await tab.click('[data-value="crisis-2022"]');
   await tab.screenshot({ path: `${shots}/intro.png`, fullPage: true });
-  await begin(tab, 'crisis-2022');
+  await tab.click('#mode-full');
+  await tab.click('[data-do="start"]');
+  await tab.waitForSelector('.top');
+  await tab.screenshot({ path: `${shots}/first-day.png`, fullPage: true });
 
-  // Повзунок показує наслідок під час руху, а рішення лишається після вкладки.
-  await tab.click('#tab-retail');
-  const before = await tab.textContent('#lever-cutoff-effect');
+  // Готовий варіант обирається одним натиском і тримається після закриття панелі.
+  await openSheet(tab, 'node-retail');
+  await tab.click('#choice-cutoff-2');
+  assert.equal(await tab.getAttribute('#choice-cutoff-2', 'aria-pressed'), 'true');
+  // Повзунок показує наслідок під час руху.
+  await tab.click('#exact-cutoff summary');
+  const effect = await tab.textContent('#lever-cutoff-effect');
   await tab.locator('#lever-cutoff').fill('0.8');
-  assert.notEqual(await tab.textContent('#lever-cutoff-effect'), before, 'прогноз не змінився');
-  await tab.click('#tab-treasury');
-  await tab.click('#tab-retail');
+  assert.notEqual(await tab.textContent('#lever-cutoff-effect'), effect, 'прогноз не змінився');
+  await closeSheet(tab);
+  await openSheet(tab, 'node-retail');
   assert.equal(await tab.inputValue('#lever-cutoff'), '0.8');
+  await closeSheet(tab);
+
+  // Порада виконується й зникає.
+  const advice = await tab.textContent('.tip-card h3');
+  await tab.click('.tip-card .button--main');
+  assert.notEqual((await tab.locator('.tip-card h3').allTextContents())[0], advice, 'порада лишилась');
 
   // Капітал від акціонерів і неможлива валютна угода.
-  await tab.click('#tab-cabinet');
+  await openSheet(tab, 'node-capital');
   await tab.click('[data-form="capital"] button');
+  await closeSheet(tab);
   assert.match(await tab.textContent('.feed'), /Акціонери внесли/);
-  await tab.click('#tab-treasury');
+  await openSheet(tab, 'node-foreign');
+  await tab.click('#more-fx summary');
   await tab.fill('#fx-usd', '900');
   await tab.click('[data-form="fx"] [value="buy"]');
   assert.match(await tab.textContent('.status'), /щонайбільше/);
+  await closeSheet(tab);
 
-  await live(tab, 9);
+  // Будівництво на карті.
+  await tab.click('#tab-map');
+  await tab.click('#region-west');
+  await tab.locator('#region-panel [aria-label^="Відкрити"]:enabled').last().click();
+  assert.match(await tab.textContent('#region-panel'), /Будується/);
+
+  // Стрілка вправо — тиждень; «До події» спиняється сама.
+  await tab.click('#tab-bank');
+  await tab.locator('body').press('ArrowRight');
+  await live(tab, 30);
+  while ((await tab.locator('.case .option').count()) > 0) await tab.locator('.case .option').first().click();
+  const start = await tab.textContent('.top time');
+  await tab.click('#step-event');
+  await tab.waitForSelector('#step-event', { timeout: 6000 });
+  assert.notEqual(await tab.textContent('.top time'), start);
+
   for (const id of TABS) {
     await tab.click(`#tab-${id}`);
     await noSidewaysScroll(tab, id);
     await tab.screenshot({ path: `${shots}/${id}.png`, fullPage: true });
   }
+  await tab.click('#tab-bank');
+  await visitSheets(tab, '');
 
   // Підказка на графіку.
-  await tab.click('#tab-cabinet');
+  await openSheet(tab, 'node-profit');
   await tab.locator('[data-chart="volumes"]').hover();
   assert.equal(await tab.locator('[data-chart="volumes"] .tip').isVisible(), true);
+  await closeSheet(tab);
 
   // Гра переживає перезавантаження сторінки.
   const [date, capital] = [await tab.textContent('.top time'), await tab.textContent('.top__key dd')];
@@ -100,27 +157,34 @@ async function desktop() {
   await tab.click('[data-do="restart"]');
   await begin(tab, 'sandbox');
   assert.match(await tab.textContent('.top__bank'), /Перший Столичний/);
+  assert.match(await tab.textContent('.team-line'), /казначейство/i);
   return { date, capital };
 }
 
-async function phone() {
-  const tab = await open({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, colorScheme: 'dark' });
+async function phone(width, scheme, scenario, prefix) {
+  const tab = await open({ viewport: { width, height: 780 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, colorScheme: scheme });
   await noSidewaysScroll(tab, 'старт на телефоні');
-  await tab.screenshot({ path: `${shots}/phone-intro.png` });
-  await begin(tab, 'career');
-  await live(tab, 5);
+  await tab.screenshot({ path: `${shots}/${prefix}intro.png` });
+  await begin(tab, scenario);
+  await live(tab, 14);
   for (const id of TABS) {
     await tab.click(`#tab-${id}`);
     await noSidewaysScroll(tab, `${id} на телефоні`);
-    await tab.screenshot({ path: `${shots}/phone-${id}.png`, fullPage: true });
+    await tab.screenshot({ path: `${shots}/${prefix}${id}.png`, fullPage: true });
   }
+  await tab.click('#tab-bank');
+  await visitSheets(tab, prefix);
 }
 
 /** Гра до кінця: бездіяльного гравця чекає підсумок, а не порожній екран. */
 async function finale() {
-  const tab = await open({ viewport: { width: 1000, height: 800 }, colorScheme: 'light' });
+  // Без анімації хід «До події» миттєвий: заразом перевіряємо й цей режим.
+  const tab = await open({ viewport: { width: 1000, height: 800 }, colorScheme: 'light', reducedMotion: 'reduce' });
   await begin(tab, 'crisis-2022');
-  for (let i = 0; i < 60 && (await tab.locator('#finale').count()) === 0; i += 1) await tab.click('[data-do="advance"][data-value="12"]');
+  for (let i = 0; i < 80 && (await tab.locator('#finale').count()) === 0; i += 1) {
+    await tab.click('#step-event');
+    await tab.waitForSelector('#step-event');
+  }
   const text = await tab.textContent('#finale');
   await tab.screenshot({ path: `${shots}/finale.png` });
   await tab.click('#finale [data-do="restart"]');
@@ -128,7 +192,7 @@ async function finale() {
   return text.replace(/\s+/g, ' ').slice(0, 220);
 }
 
-const [played, , ending] = await Promise.all([desktop(), phone(), finale()]);
+const [played, ending] = await Promise.all([desktop(), finale(), phone(390, 'dark', 'crisis-2022', 'phone-'), phone(360, 'light', 'career', 'small-')]);
 await browser.close();
 assert.deepEqual(errors, [], 'помилки в консолі');
 console.log('Інтерфейс працює:', played, ending);

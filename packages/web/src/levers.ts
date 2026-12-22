@@ -5,7 +5,7 @@
  * випадковість тижня.
  */
 
-import { money, toMln, mln, type Area, type CommandParams, type Simulation } from '@uabanksim/core';
+import { mln, money, scale, subtract, toMln, type Area, type Command, type CommandParams, type Simulation } from '@uabanksim/core';
 import {
   ORIGINATION_COST,
   RETAIL_LGD,
@@ -16,14 +16,16 @@ import {
   depositsState,
   expectedInflow,
   expectedIssuance,
+  fittingBondShare,
+  fittingCutoff,
   lendingState,
+  marketDepositRate,
   networkState,
   newLoanPd,
   stressMultiplier,
   treasuryState,
 } from '@uabanksim/modules';
 import { esc, mlnUah, percent, uah } from './text.ts';
-import { scale, subtract } from '@uabanksim/core';
 
 export interface Lever {
   readonly id: string;
@@ -147,12 +149,160 @@ export const LEVERS: readonly Lever[] = [
 
 export const leverById = (id: string): Lever | undefined => LEVERS.find((l) => l.id === id);
 
-export function leverHtml(sim: Simulation, id: string): string {
+// --- Готові варіанти ---------------------------------------------------------------
+
+interface Choice {
+  readonly label: string;
+  readonly command: Command;
+  /** Значення, за яким видно, що цей варіант обрано. */
+  readonly value: number;
+  readonly facts: readonly (readonly [label: string, value: string])[];
+}
+
+interface ChoiceSet {
+  readonly question: string;
+  readonly list: (sim: Simulation) => readonly Choice[];
+  /** Поточне значення у тих самих одиницях; `null` — задано вручну. */
+  readonly current: (sim: Simulation) => number | null;
+  /** Яке значення обрав би заступник. */
+  readonly advised?: (sim: Simulation) => number;
+  /** Наскільки поточне значення може відхилитись від варіанта, лишаючись ним. */
+  readonly near: number;
+}
+
+function depositChoices(currency: 'UAH' | 'USD', options: readonly (readonly [label: string, ratio: number])[]): ChoiceSet['list'] {
+  return (sim) =>
+    options.map(([label, ratio]) => {
+      const rate = marketDepositRate(sim, currency) * ratio;
+      const inflow = expectedInflow(sim, currency, rate);
+      return {
+        label, value: ratio, command: { type: 'deposits.follow', params: { currency, ratio } },
+        facts: [['Платимо на рік', percent(rate)], ['Нові за тиждень', currency === 'UAH' ? mlnUah(inflow) : uah(money(inflow * 1e6, 'USD'))]],
+      };
+    });
+}
+
+const loanFacts = (sim: Simulation, cutoff: number, markup: number): Choice['facts'] => [
+  ['За тиждень', mlnUah(expectedIssuance(sim, cutoff, markup))],
+  ['Не повернуть', `${percent(Math.min(0.9, newLoanPd(sim, cutoff, markup) * stressMultiplier(sim.macro.stress)), 0)} за рік`],
+  [loanMargin(sim, cutoff, markup) > 0 ? 'Заробимо' : 'Втратимо', `${percent(Math.abs(loanMargin(sim, cutoff, markup)), 0)} за рік`],
+];
+
+/** Гроші клієнтів, від яких рахують запас. */
+const bufferBase = (sim: Simulation): number => Math.max(100, toMln(sim.balanceSheet().totalLiabilities));
+
+const CHOICES: Readonly<Record<string, ChoiceSet>> = {
+  'rate-uah': {
+    question: 'Скільки платити за вклади в гривні?', near: 0.001,
+    list: depositChoices('UAH', [['Ощадно', 0.88], ['Як у всіх', 1], ['Щедро', 1.15]]),
+    current: (sim) => depositsState(sim).follow.UAH,
+  },
+  'rate-usd': {
+    question: 'Скільки платити за вклади в доларах?', near: 0.001,
+    list: depositChoices('USD', [['Не заохочувати', 0.6], ['Як у всіх', 1], ['Щедро', 1.3]]),
+    current: (sim) => depositsState(sim).follow.USD,
+  },
+  cutoff: {
+    question: 'Кому давати кредити?', near: 0.05,
+    list: (sim) =>
+      ([['Багатьом', 0.46], ['Помірно', 0.58], ['Обережно', 0.72], ['Лише найкращим', 0.9]] as const).map(([label, value]) => ({
+        label, value, command: { type: 'lending.cutoff', params: { value } }, facts: loanFacts(sim, value, lendingState(sim).markup),
+      })),
+    current: (sim) => lendingState(sim).cutoff,
+    advised: fittingCutoff,
+  },
+  markup: {
+    question: 'Під який відсоток?', near: 0.01,
+    list: (sim) =>
+      ([['Дешевше за інших', -0.05], ['Як у всіх', 0], ['Дорожче', 0.06]] as const).map(([label, value]) => ({
+        label, value, command: { type: 'lending.markup', params: { value } },
+        facts: [['Ставка', percent(cashLoanRate(sim, value), 0)], ...loanFacts(sim, lendingState(sim).cutoff, value)],
+      })),
+    current: (sim) => lendingState(sim).markup,
+  },
+  buffer: {
+    question: 'Скільки грошей тримати напоготові?', near: 0.012,
+    list: (sim) =>
+      ([['Мінімум', 0.015], ['Звичайно', 0.04], ['Із запасом', 0.08]] as const).map(([label, share]) => {
+        const amount = Math.round(bufferBase(sim) * share);
+        return { label, value: share, command: { type: 'treasury.buffer', params: { mln: amount } }, facts: [['Лежить на рахунку', mlnUah(amount)], ['Ціна спокою', `${mlnUah((amount * sim.macro.certificateRate) / 12)}/міс.`]] };
+      }),
+    current: (sim) => toMln(treasuryState(sim).buffer) / bufferBase(sim),
+  },
+  bonds: {
+    question: 'Скільки вільних грошей вкласти в ОВДП?', near: 0.08,
+    list: (sim) =>
+      ([['Трохи', 0.15], ['Третину', 0.35], ['Більшість', 0.6]] as const).map(([label, share]) => ({
+        label, value: share, command: { type: 'treasury.bonds', params: { share } },
+        facts: [['Середній дохід', percent(share * sim.macro.bondYield + (1 - share) * sim.macro.certificateRate)], ['Під рукою', percent(1 - share, 0)]],
+      })),
+    current: (sim) => treasuryState(sim).bondShare,
+    advised: fittingBondShare,
+  },
+  pay: {
+    question: 'Як платити людям?', near: 0.03,
+    list: () =>
+      ([['Економимо', 0.9], ['Як у всіх', 1], ['Беремо кращих', 1.2]] as const).map(([label, level]) => ({
+        label, value: level, command: { type: 'network.pay', params: { level } },
+        facts: [['Зарплати', `${percent(level, 0)} ринку`], ['Якість згодом', percent(Math.min(1, Math.max(0.1, 0.5 + (level - 1) * 1.25)), 0)]],
+      })),
+    current: (sim) => networkState(sim).payLevel,
+  },
+  marketing: {
+    question: 'Скільки давати на рекламу?', near: 0.0012,
+    list: (sim) =>
+      ([['Тиша', 0], ['Помірно', 0.005], ['Голосно', 0.012]] as const).map(([label, share]) => {
+        const amount = Math.round(Math.max(share && 1, toMln(sim.equity()) * share) * 10) / 10;
+        const change = awarenessGain(sim, mln(amount)) - 0.032 * sim.state.brandAwareness;
+        return { label, value: share, command: { type: 'network.marketing', params: { mln: amount } }, facts: [['На місяць', mlnUah(amount)], ['Знатимуть вас', `${change >= 0 ? '+' : '−'}${percent(Math.abs(change))}/міс.`]] };
+      }),
+    current: (sim) => toMln(networkState(sim).marketing) / Math.max(1, toMln(sim.equity())),
+  },
+  prudence: {
+    question: 'Скільки відкладати на погані кредити?', near: 0.02,
+    list: (sim) =>
+      ([['Прикрасити звіт', 0.8], ['Чесно', 1], ['Із запасом', 1.2]] as const).map(([label, value]) => {
+        const { requiredAllowance, allowance } = sim.ratios();
+        const change = subtract(allowance, scale(requiredAllowance, value));
+        return {
+          label, value, command: { type: 'risk.prudence', params: { value } },
+          facts: [['Прибуток місяця', `${change.minor < 0 ? '−' : '+'}${uah({ ...change, minor: Math.abs(change.minor) })}`], ['Увага НБУ', value < 0.95 ? 'росте' : 'спокійна']],
+        };
+      }),
+    current: (sim) => accountingState(sim).prudence,
+    advised: () => 1,
+  },
+};
+
+const nearest = (list: readonly Choice[], value: number): Choice | undefined =>
+  [...list].sort((a, b) => Math.abs(a.value - value) - Math.abs(b.value - value))[0];
+
+/** Питання, три-чотири відповіді з наслідками, а для охочих — точний повзунок. */
+export function choiceHtml(sim: Simulation, id: string): string {
   const lever = leverById(id);
-  if (!lever) return '';
+  const set = CHOICES[id];
+  if (!lever || !set) return '';
+  const locked = sim.state.isDeputised(lever.area) || !sim.state.isAlive;
+  const list = set.list(sim);
+  const current = set.current(sim);
+  const close = current === null ? undefined : nearest(list, current);
+  const chosen = close && current !== null && Math.abs(close.value - current) <= set.near ? close : undefined;
+  const advised = set.advised && !locked ? nearest(list, set.advised(sim)) : undefined;
+  const cards = list
+    .map(
+      (c, i) => `<button type="button" id="choice-${id}-${i}" class="choice" aria-pressed="${c === chosen}" data-command="${c.command.type}" data-params="${esc(JSON.stringify(c.command.params))}"${locked ? ' disabled' : ''}>
+        <b>${esc(c.label)}</b>${c === advised ? '<em>радить фахівець</em>' : ''}<dl>${c.facts.map(([l, v]) => `<div><dt>${esc(l)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl></button>`,
+    )
+    .join('');
+  const now = lever.format(lever.value(sim));
+  return `<div class="ask"><h3>${esc(set.question)}</h3><div class="choices choices--${list.length}">${cards}</div>
+    <details id="exact-${id}"><summary>${chosen ? `Точніше: ${esc(now)}` : `Задано вручну: ${esc(now)}`}</summary>${sliderHtml(sim, lever, locked)}</details></div>`;
+}
+
+function sliderHtml(sim: Simulation, lever: Lever, locked: boolean): string {
+  const { id } = lever;
   const [min, max, step] = lever.range(sim);
   const value = lever.value(sim);
-  const locked = sim.state.isDeputised(lever.area) || !sim.state.isAlive;
   return `<div class="lever">
     <label for="lever-${id}">${esc(lever.title)}</label><output id="lever-${id}-value" for="lever-${id}">${esc(lever.format(value))}</output>
     <input type="range" id="lever-${id}" data-lever="${id}" min="${min}" max="${Math.max(max, value)}" step="${step}" value="${value}"${locked ? ' disabled' : ''} aria-describedby="lever-${id}-effect" />

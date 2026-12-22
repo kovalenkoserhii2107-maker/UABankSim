@@ -52,6 +52,8 @@ export interface DepositsState {
   cohorts: DepositCohort[];
   /** Ставки, які банк пропонує зараз. */
   readonly rates: Record<DepositCurrency, number>;
+  /** Ставка, прив'язана до ринку: частка від ринкової. `null` — задана вручну. */
+  readonly follow: Record<DepositCurrency, number | null>;
   clients: number;
   /** Із них отримують у банку зарплату. */
   payrollClients: number;
@@ -120,6 +122,7 @@ export function createDeposits(config: DepositsConfig): SimModule {
       const state = ctx.state.registerSlice<DepositsState>(SLICE, {
         cohorts: [],
         rates: { UAH: ctx.macro.depositRate * factor, USD: ctx.macro.depositRateUsd * factor },
+        follow: { UAH: null, USD: null },
         clients: config.clients,
         payrollClients: 0,
         panic: 0,
@@ -133,8 +136,18 @@ export function createDeposits(config: DepositsConfig): SimModule {
         run: (params) => {
           const currency = textParam(params, 'currency') === 'USD' ? 'USD' : 'UAH';
           state.rates[currency] = numberParam(params, 'rate', 0, 0.4);
+          state.follow[currency] = null;
         },
       });
+      ctx.registerCommand({
+        type: 'deposits.follow',
+        area: 'retail',
+        run: (params) => {
+          state.follow[textParam(params, 'currency') === 'USD' ? 'USD' : 'UAH'] = numberParam(params, 'ratio', 0, 2);
+          followMarket(ctx, state);
+        },
+      });
+      ctx.bus.on(CoreEvents.weekBegin, () => followMarket(ctx, state), { priority: PRIORITY.market - 20 });
 
       ctx.bus.on<ClientsGainedEvent>(BankEvents.clientsGained, ({ count, payroll }) => {
         state.clients += count;
@@ -167,6 +180,14 @@ export function createDeposits(config: DepositsConfig): SimModule {
       });
     },
   };
+}
+
+/** Ставка, яку гравець прив'язав до ринку, рухається за ним сама. */
+function followMarket(ctx: SimContext, state: DepositsState): void {
+  for (const currency of ['UAH', 'USD'] as const) {
+    const ratio = state.follow[currency];
+    if (ratio !== null) state.rates[currency] = clamp(marketDepositRate(ctx, currency) * ratio, 0, 0.4);
+  }
 }
 
 /** Клієнти придбаного банку приходять разом із грошима, які банк їм винен. */

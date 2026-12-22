@@ -23,11 +23,10 @@ import {
 } from '@uabanksim/core';
 import { boardState, injectionLimit } from './board.ts';
 import { depositsState } from './deposits.ts';
+import { affordableProjects, closingTrade, fittingBondShare, fittingCutoff, isHealthy, nextSite, roundTrade } from './judgement.ts';
 import { lendingState } from './lending.ts';
-import { REGIONS, branchCount, networkState, type BranchType, type RegionId } from './network.ts';
-import { PROJECTS } from './projects.ts';
-import { clamp, spendable } from './shared.ts';
-import { usdPosition, usdPurchaseLimit } from './treasury.ts';
+import { branchCount, networkState } from './network.ts';
+import { clamp } from './shared.ts';
 
 /** Передає заступникам усі напрями, які зараз веде гравець. */
 export function delegateEverything(sim: Pick<Simulation, 'state' | 'dispatch'>): void {
@@ -79,54 +78,36 @@ function runRetail(ctx: SimContext, act: Act): void {
   act('deposits.rate', { currency: 'UAH', rate: macro.depositRate * (1 + thirst) });
   act('deposits.rate', { currency: 'USD', rate: macro.depositRateUsd * (1 + deposits.panic * 0.3) });
 
-  // Скоринг жорсткішає, коли росте NPL, приходить криза або бракує капіталу.
-  const capital = clamp((0.16 - ratios.h2) * 5, 0, 0.45);
-  // Капіталу з великим запасом немає сенсу простоювати.
-  const idle = clamp((ratios.h2 - 0.35) * 0.25, 0, 0.1);
-  const target = clamp(0.56 - idle + macro.stress * 0.18 + clamp(ratios.nplRatio - 0.12, 0, 0.3) * 0.6 + capital, 0.45, 0.97);
+  const target = fittingCutoff(ctx);
   act('lending.cutoff', { value: lending.cutoff + (target - lending.cutoff) * 0.25 });
   act('lending.markup', { value: macro.stress * 0.03 });
 }
 
 function runTreasury(ctx: SimContext, act: Act): void {
-  const ratios = ctx.ratios();
-  act('treasury.bonds', { share: ctx.macro.stress > 0.5 ? 0.15 : ratios.lcr > 2 ? 0.5 : 0.25 });
+  act('treasury.bonds', { share: fittingBondShare(ctx) });
   // Валютну позицію тримаємо закритою.
-  const position = toMln(usdPosition(ctx));
-  const trade = Math.min(-position, toMln(usdPurchaseLimit(ctx)));
-  if (Math.abs(trade) > 0.05) act('treasury.fx', { usd: Math.floor(trade * 100) / 100 });
+  const usd = closingTrade(ctx);
+  if (Math.abs(usd) > 0.05) act('treasury.fx', { usd: roundTrade(usd) });
 }
 
 function runNetwork(ctx: SimContext, act: Act, baseMarketing: number): void {
   const income = ctx.incomeOver(WEEKS_IN_YEAR / 2);
-  const ratios = ctx.ratios();
   const calm = ctx.macro.stress < 0.55;
-  const healthy = ratios.h2 > 0.18 && ratios.lcr > 1.4 && calm;
   act('network.marketing', { mln: baseMarketing * ctx.macro.marketSize * (calm ? 1.4 : 0.6) });
   act('network.pay', { level: calm ? 1.08 : 1 });
 
   // Світло зникло — генератори важливіші за все.
   if (ctx.macro.blackout > 0) act('project.start', { id: 'generators' });
-  if (!healthy || !ctx.calendar.isMonthStart(ctx.week) || ctx.week < 8) return;
+  if (!isHealthy(ctx) || !ctx.calendar.isMonthStart(ctx.week) || ctx.week < 8) return;
 
-  // Розвиваємось, лише коли проєкт не з'їдає більше чверті вільних коштів.
-  const free = toMln(spendable(ctx));
-  const clients = depositsState(ctx).clients;
-  for (const project of PROJECTS) {
-    if (project.id === 'generators' || project.id === 'cash-service') continue;
-    if (project.id === 'processing' && clients < 150_000) continue;
-    if (project.cost * ctx.macro.marketSize > free * 0.12) continue;
+  for (const project of affordableProjects(ctx)) {
     if (act('project.start', { id: project.id })) return;
   }
   const network = networkState(ctx);
   if (network.building.length > 0 || income.netProfit.minor <= 0 || branchCount(ctx) > 60) return;
-  const type: BranchType = free > 400 ? 'full' : 'universal';
-  const region = [...REGIONS].sort((a, b) => load(ctx, a.id) / a.weight - load(ctx, b.id) / b.weight)[0];
-  if (region) act('network.open', { region: region.id, type });
+  const site = nextSite(ctx);
+  if (site) act('network.open', site);
 }
-
-const load = (ctx: SimContext, region: RegionId): number =>
-  Object.values(networkState(ctx).branches[region]).reduce((a, b) => a + b, 0);
 
 function runBoard(ctx: SimContext, act: Act): void {
   // Просимо грошей, коли інакше порушимо норматив, а не коли просто хочеться.

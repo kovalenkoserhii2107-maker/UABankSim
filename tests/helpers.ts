@@ -1,6 +1,6 @@
 import { ACC, RESOLVE_CASE, type Area, type CommandParams, type Simulation } from '@uabanksim/core';
 import { createSimulation, type GameOptions, type ScenarioId } from '@uabanksim/data';
-import { corporateState, delegateEverything, lendingState } from '@uabanksim/modules';
+import { advise, corporateState, delegateEverything, lendingState } from '@uabanksim/modules';
 
 export const SCENARIO_IDS: readonly ScenarioId[] = ['sandbox', 'crisis-2022', 'crisis-2014', 'career'];
 
@@ -9,6 +9,18 @@ export type Policy = (sim: Simulation) => void;
 export const deputies: Policy = (sim) => delegateEverything(sim);
 /** Гравець, який натиснув «далі» й пішов. */
 export const nobody: Policy = () => undefined;
+
+/** Гравець, який лише погоджується: з порадником і з фахівцями у справах. */
+export const agreeable: Policy = (sim) => {
+  for (const advice of advise(sim)) {
+    const refusal = act(sim, advice.command.type, advice.command.params);
+    // Попередня порада могла витратити гроші, на які розраховувала ця.
+    if (refusal !== null && !/Бракує|щонайбільше|Без дирекції/.test(refusal)) throw new Error(`Порада «${advice.id}» неможлива: ${refusal}`);
+  }
+  for (const open of sim.openCases) {
+    if (!sim.state.isDeputised(open.area)) act(sim, RESOLVE_CASE, { id: open.id, option: open.advice?.option ?? open.fallback });
+  }
+};
 
 export const act = (sim: Simulation, type: string, params: CommandParams = {}): string | null => {
   const result = sim.dispatch({ type, params });

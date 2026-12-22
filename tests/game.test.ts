@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { ACC, RESOLVE_CASE, toMln, type Simulation } from '@uabanksim/core';
 import { SteadyMacroProvider, createSimulation, replayGame, saveGame } from '@uabanksim/data';
-import { boardState, depositsState, lendingState, usdPosition } from '@uabanksim/modules';
-import { SCENARIO_IDS, act, deputies, nobody, own, play } from './helpers.ts';
+import { advise, boardState, depositsState, lendingState, usdPosition } from '@uabanksim/modules';
+import { SCENARIO_IDS, act, agreeable, deputies, nobody, own, play } from './helpers.ts';
 
 const fingerprint = (sim: Simulation): string =>
   JSON.stringify([sim.ticks, sim.equity().minor, depositsState(sim).clients, boardState(sim).confidence, sim.logs.length, sim.openCases.length]);
@@ -62,6 +62,32 @@ describe('рішення', () => {
   });
 });
 
+describe('простота', () => {
+  it('ставка, прив’язана до ринку, рухається за ним сама, а задана вручну — ні', () => {
+    const sim = createSimulation('crisis-2014', { seed: 1 });
+    act(sim, 'deposits.follow', { currency: 'UAH', ratio: 1.1 });
+    act(sim, 'deposits.rate', { currency: 'USD', rate: 0.05 });
+    const before = depositsState(sim).rates.UAH;
+    sim.run(40);
+    expect(depositsState(sim).rates.UAH).toBeCloseTo(sim.macro.depositRate * 1.1, 10);
+    expect(depositsState(sim).rates.UAH).not.toBe(before);
+    expect(depositsState(sim).rates.USD).toBe(0.05);
+  });
+
+  it('виконана порада зникає зі списку', () => {
+    const sim = createSimulation('crisis-2014', { seed: 1 });
+    for (const advice of advise(sim).filter((a) => a.id !== 'fx')) {
+      expect(act(sim, advice.command.type, advice.command.params)).toBeNull();
+      expect(advise(sim).map((a) => a.id)).not.toContain(advice.id);
+    }
+  });
+
+  it('порадник мовчить про напрями, які веде заступник', () => {
+    const sim = play('crisis-2022', deputies, { seed: 1, weeks: 30 });
+    expect(advise(sim)).toEqual([]);
+  });
+});
+
 describe('економіка', () => {
   const steady = { macro: new SteadyMacroProvider({}) };
 
@@ -111,6 +137,11 @@ describe('економіка', () => {
 describe('складність', () => {
   it.each(SCENARIO_IDS)('%s: обережні заступники доводять банк до кінця', (id) => {
     const finished = SEEDS.filter((seed) => play(id, deputies, { seed }).state.outcome?.kind === 'finish');
+    expect(finished.length).toBeGreaterThanOrEqual(3);
+  });
+
+  it.each(SCENARIO_IDS)('%s: хто слухає порадника, той банк не втратить', (id) => {
+    const finished = SEEDS.filter((seed) => play(id, agreeable, { seed }).state.outcome?.kind === 'finish');
     expect(finished.length).toBeGreaterThanOrEqual(3);
   });
 
