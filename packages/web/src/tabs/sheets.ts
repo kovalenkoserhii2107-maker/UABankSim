@@ -9,6 +9,7 @@ import {
   AREA_TITLES,
   RATINGS,
   RECAPITALISATION_WEEKS,
+  boardState,
   bondDiscount,
   branchCount,
   businessFeeRate,
@@ -35,9 +36,10 @@ import {
 } from '@uabanksim/modules';
 import { chart, stack } from '../charts.ts';
 import type { NodeId } from '../flow.ts';
-import { meter, vitals, type VitalId } from '../health.ts';
+import { dial, vitals, type VitalId } from '../health.ts';
 import { icon, type IconName } from '../icons.ts';
 import { choiceHtml } from '../levers.ts';
+import { boardTable, head, portrait } from '../portraits.ts';
 import type { Sample, Session } from '../session.ts';
 import { badge, count, decimal, esc, facts, mlnUah, percent, ratioText, uah } from '../text.ts';
 import { equityChart, profitDrivers, volumesChart } from './bank.ts';
@@ -251,7 +253,7 @@ const SHEETS: Readonly<Record<NodeId | 'profit' | 'team', (session: Session) => 
         .map((area) => {
           const locked = !sim.state.granted.has(area);
           const on = sim.state.delegated.has(area);
-          return `<li><div><b>${esc(AREA_TITLES[area])}</b><small>${esc(TEAM_NOTE[area])}</small></div>${
+          return `<li>${portrait(head(area), on || locked ? 'good' : 'plain')}<div><b>${esc(AREA_TITLES[area])}</b><small>${esc(TEAM_NOTE[area])}</small></div>${
             locked
               ? '<span class="hint">веде інший керівник</span>'
               : `<button type="button" class="switch" id="team-${area}" role="switch" aria-checked="${on}" data-command="area.delegate" data-params="${esc(JSON.stringify({ area, on: !on }))}"><i></i>${on ? 'заступник' : 'ви'}</button>`
@@ -340,7 +342,7 @@ function vitalSheet(session: Session, id: VitalId): Sheet {
   return {
     title: v.title, icon: v.icon, ...(id === 'attention' ? { area: 'risk' as const } : {}),
     lead: vitalLead(sim, id),
-    body: `<div class="reading"><b>${esc(v.text)}</b>${badge(v.tone, v.word)}${meter(v)}</div>${vitalActions(session, id)}${picture}`,
+    body: `<div class="reading">${dial(v.level, v.tone, v.limit)}<b>${esc(v.text)}</b>${badge(v.tone, v.word)}</div>${id === 'confidence' ? boardTable(boardState(sim).confidence) : ''}${vitalActions(session, id)}${picture}`,
   };
 }
 

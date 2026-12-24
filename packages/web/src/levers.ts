@@ -157,7 +157,17 @@ interface Choice {
   /** Значення, за яким видно, що цей варіант обрано. */
   readonly value: number;
   readonly facts: readonly (readonly [label: string, value: string])[];
+  /** Частка позичальників, що не повернуть: малюємо людьми. Інакше — монетами. */
+  readonly risk?: number;
 }
+
+/** Двадцятеро позичальників: червоні не повернуть. */
+const borrowers = (risk: number): string => {
+  const bad = Math.min(20, Math.max(risk > 0.01 ? 1 : 0, Math.round(risk * 20)));
+  return `<span class="heads" aria-hidden="true">${Array.from({ length: 20 }, (_, i) => `<i${i >= 20 - bad ? ' class="lost"' : ''}></i>`).join('')}</span>`;
+};
+/** Стос монет: варіанти порівнюють очима, числа лишаються поруч. */
+const coins = (n: number): string => `<span class="coin-stack" aria-hidden="true">${'<i></i>'.repeat(n)}</span>`;
 
 interface ChoiceSet {
   readonly question: string;
@@ -181,6 +191,8 @@ function depositChoices(currency: 'UAH' | 'USD', options: readonly (readonly [la
       };
     });
 }
+
+const loanRisk = (sim: Simulation, cutoff: number, markup: number): number => Math.min(0.9, newLoanPd(sim, cutoff, markup) * stressMultiplier(sim.macro.stress));
 
 const loanFacts = (sim: Simulation, cutoff: number, markup: number): Choice['facts'] => [
   ['За тиждень', mlnUah(expectedIssuance(sim, cutoff, markup))],
@@ -206,7 +218,7 @@ const CHOICES: Readonly<Record<string, ChoiceSet>> = {
     question: 'Кому давати кредити?', near: 0.05,
     list: (sim) =>
       ([['Багатьом', 0.46], ['Помірно', 0.58], ['Обережно', 0.72], ['Лише найкращим', 0.9]] as const).map(([label, value]) => ({
-        label, value, command: { type: 'lending.cutoff', params: { value } }, facts: loanFacts(sim, value, lendingState(sim).markup),
+        label, value, command: { type: 'lending.cutoff', params: { value } }, facts: loanFacts(sim, value, lendingState(sim).markup), risk: loanRisk(sim, value, lendingState(sim).markup),
       })),
     current: (sim) => lendingState(sim).cutoff,
     advised: fittingCutoff,
@@ -216,7 +228,7 @@ const CHOICES: Readonly<Record<string, ChoiceSet>> = {
     list: (sim) =>
       ([['Дешевше за інших', -0.05], ['Як у всіх', 0], ['Дорожче', 0.06]] as const).map(([label, value]) => ({
         label, value, command: { type: 'lending.markup', params: { value } },
-        facts: [['Ставка', percent(cashLoanRate(sim, value), 0)], ...loanFacts(sim, lendingState(sim).cutoff, value)],
+        facts: [['Ставка', percent(cashLoanRate(sim, value), 0)], ...loanFacts(sim, lendingState(sim).cutoff, value)], risk: loanRisk(sim, lendingState(sim).cutoff, value),
       })),
     current: (sim) => lendingState(sim).markup,
   },
@@ -291,7 +303,7 @@ export function choiceHtml(sim: Simulation, id: string): string {
   const cards = list
     .map(
       (c, i) => `<button type="button" id="choice-${id}-${i}" class="choice" aria-pressed="${c === chosen}" data-command="${c.command.type}" data-params="${esc(JSON.stringify(c.command.params))}"${locked ? ' disabled' : ''}>
-        <b>${esc(c.label)}</b>${c === advised ? '<em>радить фахівець</em>' : ''}<dl>${c.facts.map(([l, v]) => `<div><dt>${esc(l)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl></button>`,
+        <b>${esc(c.label)}</b>${c.risk === undefined ? coins(c.value === 0 ? 0 : 1 + i * 2) : borrowers(c.risk)}${c === advised ? '<em>радить фахівець</em>' : ''}<dl>${c.facts.map(([l, v]) => `<div><dt>${esc(l)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl></button>`,
     )
     .join('');
   const now = lever.format(lever.value(sim));

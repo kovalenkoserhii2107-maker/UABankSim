@@ -15,13 +15,11 @@ import {
   type BranchType,
   type RegionId,
 } from '@uabanksim/modules';
-import { MAP_HEIGHT, MAP_WIDTH, REGION_ANCHORS, REGION_PATHS, RIVER_PATH } from '../geography.ts';
-import { icon, projectIcon, type IconName } from '../icons.ts';
+import { CITIES, MAP_HEIGHT, MAP_WIDTH, cityAt, REGION_ANCHORS, REGION_PATHS, RIVER_PATH } from '../geography.ts';
+import { icon, projectIcon } from '../icons.ts';
 import { choiceHtml } from '../levers.ts';
 import { badge, decimal, esc, percent, plural, uah, weeksText } from '../text.ts';
 import { areaBar, commandButton, section } from './common.ts';
-
-const BRANCH_ICONS: Readonly<Record<BranchType, IconName>> = { hub: 'bank', full: 'office', universal: 'people', kiosk: 'cash' };
 
 /** Охоплення області на одиницю попиту, поділене на чотири щаблі. */
 const LEVELS = ['немає', 'слабко', 'добре', 'щільно'] as const;
@@ -33,6 +31,47 @@ function coverage(sim: Simulation, region: (typeof REGIONS)[number]): number {
 }
 
 const branchesIn = (sim: Simulation, region: RegionId): number => Object.values(networkState(sim).branches[region]).reduce((a, b) => a + b, 0);
+
+/** Знаки відділень на карті: дирекція — з фронтоном, каса — будка. Центр унизу, у точці (0, 0). */
+const MARKS: Readonly<Record<BranchType, string>> = {
+  hub: '<path class="mark-roof" d="M0 -46L24 -32H-24z"/><path class="mark-wall" d="M-20 -32h40V0h-40z"/><path class="mark-lit" d="M-14 -27h5v22h-5zM-2.5 -27h5V0h-5zM9 -27h5v22H9z"/>',
+  full: '<path class="mark-roof" d="M-17 -34h34v6h-34z"/><path class="mark-wall" d="M-15 -28h30V0h-30z"/><path class="mark-lit" d="M-10 -23h7v7h-7zM3 -23h7v7H3zM-10 -12h7v7h-7zM3 -12h7V0H3z"/>',
+  universal: '<path class="mark-roof" d="M-13 -22h26v6h-26z"/><path class="mark-wall" d="M-11 -16h22V0h-22z"/><path class="mark-lit" d="M-7 -12h6v7h-6zM2 -12h5V0H2z"/>',
+  kiosk: '<path class="mark-roof" d="M-8 -16H8v5H-8z"/><path class="mark-wall" d="M-7 -11H7V0H-7z"/><path class="mark-lit" d="M-4 -8h8v4h-8z"/>',
+};
+const SITE = '<path class="mark-site" d="M-13 0v-28M13 0v-28M-13 -9h26M-13 -19h26M-13 0l26 -28"/>';
+
+/** Відділення розходяться містами області; друге коло стає поруч із першим. */
+function settlement(sim: Simulation, region: RegionId): string {
+  const { branches, building } = networkState(sim);
+  const cities = CITIES[region];
+  const marks = [
+    ...BRANCH_TYPES.flatMap((t) => Array.from({ length: branches[region][t.id] }, () => MARKS[t.id])),
+    ...building.filter((b) => b.region === region).map(() => SITE),
+  ];
+  const dots = cities.map(([name, at], i) => {
+    const [x, y] = cityAt(at);
+    return `<g transform="translate(${x.toFixed(0)} ${y.toFixed(0)})"><title>${esc(name)}</title>${i < marks.length ? '' : '<circle class="town" r="4"/>'}</g>`;
+  });
+  const houses = marks.map((mark, i) => {
+    const [x, y] = cityAt((cities[i % cities.length] ?? cities[0] ?? ['', [31, 49]])[1]);
+    const round = Math.floor(i / cities.length);
+    return { y: y + round * 9, html: `<g transform="translate(${(x + (round % 2 ? 1 : -1) * Math.ceil(round / 2) * 30).toFixed(0)} ${(y + round * 9).toFixed(0)})">${mark}</g>` };
+  });
+  // Ближчі до глядача стоять поверх дальших.
+  return dots.join('') + houses.sort((a, b) => a.y - b.y).map((h) => h.html).join('');
+}
+
+/** Дороги інкасації з Києва до областей, де банк уже є. */
+function roads(sim: Simulation): string {
+  const [x0, y0] = cityAt([30.52, 50.45]);
+  return REGIONS.filter((r) => r.id !== 'kyiv' && branchesIn(sim, r.id) > 0)
+    .map((r) => {
+      const [x, y] = cityAt(CITIES[r.id][0]?.[1] ?? [31, 49]);
+      return `<path class="supply" d="M${x0.toFixed(0)} ${y0.toFixed(0)}Q${((x0 + x) / 2).toFixed(0)} ${(Math.min(y0, y) - 10).toFixed(0)} ${x.toFixed(0)} ${y.toFixed(0)}"/>`;
+    })
+    .join('');
+}
 
 export function map(sim: Simulation, chosen: RegionId): string {
   const { building } = networkState(sim);
@@ -51,8 +90,8 @@ export function map(sim: Simulation, chosen: RegionId): string {
       : '';
   return `${areaBar(sim, 'network')}${light}
     <div class="atlas"><section aria-label="Карта відділень"><h2>${plural(branchCount(sim), 'відділення', 'відділення', 'відділень')} у країні</h2>
-      <div class="country${sim.macro.blackout > 0.1 && up < 1 ? ' country--dark' : ''}"><svg viewBox="0 0 ${MAP_WIDTH} ${MAP_HEIGHT}" aria-hidden="true">${shapes}<path class="river" d="${RIVER_PATH}"/>${outline}</svg>${pins}</div>
-      <ul class="scale" aria-label="Охоплення">${LEVELS.map((l, i) => `<li><i class="region--${i}"></i>${l}</li>`).join('')}</ul></section>
+      <div class="country${sim.macro.blackout > 0.1 && up < 1 ? ' country--dark' : ''}"><svg viewBox="0 0 ${MAP_WIDTH} ${MAP_HEIGHT}" aria-hidden="true">${shapes}<path class="river" d="${RIVER_PATH}"/>${outline}<g class="towns">${roads(sim)}${REGIONS.map((r) => settlement(sim, r.id)).join('')}</g></svg>${pins}</div>
+      <ul class="scale scale--marks">${BRANCH_TYPES.map((t) => `<li><svg viewBox="-26 -48 52 50" aria-hidden="true">${MARKS[t.id]}</svg>${esc(t.title.toLowerCase())}</li>`).join('')}</ul><ul class="scale" aria-label="Охоплення">${LEVELS.map((l, i) => `<li><i class="region--${i}"></i>${l}</li>`).join('')}</ul></section>
       ${regionPanel(sim, chosen)}</div>
     <div class="halves">${section('Люди', choiceHtml(sim, 'pay'))}${section('Реклама', choiceHtml(sim, 'marketing'))}</div>
     ${section('Проєкти', projects(sim))}`;
@@ -69,7 +108,7 @@ function regionPanel(sim: Simulation, id: RegionId): string {
     const params = { region: id, type: t.id };
     const refusal = locked ? null : sim.whyNot({ type: 'network.open', params });
     const reach = t.points >= 1 ? `охоплення +${decimal(t.points, 1)}` : 'майже лише комісії';
-    return `<li><span class="site">${icon(BRANCH_ICONS[t.id])}</span><div><b>${esc(t.title)}</b><p>${esc(t.note)}</p><small>${esc(price(t.cost))}, далі ${esc(price(t.rent + t.payroll))}/міс. · ${esc(reach)} · ${weeksText(t.weeks)}</small>${
+    return `<li><span class="site"><svg viewBox="-26 -48 52 50" aria-hidden="true">${MARKS[t.id]}</svg></span><div><b>${esc(t.title)}</b><p>${esc(t.note)}</p><small>${esc(price(t.cost))}, далі ${esc(price(t.rent + t.payroll))}/міс. · ${esc(reach)} · ${weeksText(t.weeks)}</small>${
       sites.length > 0 ? `<small class="building">${icon('truck')}Будується: ${sites.map((s) => `ще ${weeksText(s.weeks)}`).join(', ')}</small>` : ''
     }${refusal ? `<small class="refusal">${esc(refusal)}</small>` : ''}</div>
       <div class="stepper">${commandButton(sim, '−', 'network.close', params, { name: `Закрити: ${t.title}, ${region.title}` })}<b>${branches[id][t.id]}</b>${commandButton(sim, '+', 'network.open', params, { name: `Відкрити: ${t.title}, ${region.title}` })}</div></li>`;

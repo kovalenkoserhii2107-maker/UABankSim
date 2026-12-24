@@ -1,5 +1,6 @@
 import { scale, toMln, type Area, type Simulation } from '@uabanksim/core';
 import { AREA_TITLES, injectionLimit } from '@uabanksim/modules';
+import { head, portrait } from '../portraits.ts';
 import { esc, uah } from '../text.ts';
 
 /** Хто веде напрям: гравець, заступник за дорученням чи чужий керівник. */
@@ -8,7 +9,7 @@ export function areaBar(sim: Simulation, area: Area): string {
     return `<p class="keeper keeper--locked"><b>${esc(AREA_TITLES[area])}</b> веде інший керівник. Напрям перейде до вас із підвищенням.</p>`;
   }
   const on = sim.state.delegated.has(area);
-  return `<div class="keeper${on ? ' keeper--on' : ''}"><p>${on ? 'Тут керує заступник. Щоб вирішувати тут, заберіть напрям собі.' : 'Тут керуєте ви.'}</p>
+  return `<div class="keeper${on ? ' keeper--on' : ''}">${on ? portrait(head(area), 'good') : ''}<p>${on ? 'Тут керує заступник. Щоб вирішувати тут, заберіть напрям собі.' : 'Тут керуєте ви.'}</p>
     <button type="button" class="button button--quiet" data-command="area.delegate" data-params='${JSON.stringify({ area, on: !on })}' id="keeper-${area}">${on ? 'Забрати собі' : 'Доручити заступнику'}</button></div>`;
 }
 

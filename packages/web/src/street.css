@@ -1,0 +1,112 @@
+/* Вулиця перед банком */
+.outside { margin: 0; }
+.street { display: block; width: 100%; height: 100%; background: linear-gradient(var(--s-sky1), var(--s-sky2));
+  --s-sky1: light-dark(#bfe3f4, #1f2347); --s-sky2: light-dark(#fdeef3, #6a3a66); --s-far: light-dark(#d9d3e6, #392c50); --s-cloud: light-dark(#ffffff, #55486c);
+  --s-lit: light-dark(#ffe3a1, #ffd071); --s-pane: light-dark(#a9b6cf, #2a2440); --s-stone: light-dark(#fbf1e4, #cbb9c2); --s-stone2: light-dark(#e3cfc6, #9c8794); }
+.street--warn { --s-sky1: light-dark(#c5cfdd, #23223c); --s-sky2: light-dark(#ece6ec, #4b3553); --s-cloud: light-dark(#f2f2f7, #4d4562); }
+.street--bad { --s-sky1: light-dark(#7e89a3, #15162a); --s-sky2: light-dark(#b9bccb, #362b43); --s-far: light-dark(#a3a7bd, #282239); --s-cloud: light-dark(#5f6880, #2c2a41); }
+.street--dark { --s-sky1: light-dark(#4a4a70, #0d0d1d); --s-sky2: light-dark(#a98299, #2b1f35); --s-far: light-dark(#6d6488, #1c172b); --s-cloud: light-dark(#6c6687, #26223a); --s-pane: light-dark(#454466, #171428); }
+.street--main { height: clamp(190px, 21vw, 272px); }
+.street--card { height: 140px; pointer-events: none; }
+.scenario .street { width: calc(100% + 36px); margin: -18px -18px 4px; }
+.then-now .street { border-radius: 10px; }
+.outside figcaption { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 24px; padding-block: 10px; font-weight: 500; padding-inline: max(5vw, 16px, env(safe-area-inset-left, 0px)) max(5vw, 16px, env(safe-area-inset-right, 0px)); background: var(--zone); }
+.street text { font-family: var(--display); font-weight: 600; }
+.sun { fill: light-dark(#ffd46b, #fff1cf); }
+.street--bad .sun, .street--dark .sun { opacity: .35; }
+.cloud { fill: var(--s-cloud); }
+.far { fill: var(--s-far); }
+.far-line { stroke: var(--s-far); stroke-width: 3; }
+.house--0 { fill: light-dark(#e9bfae, #5c3f59); }
+.house--1 { fill: light-dark(#c9b6d9, #4a3c63); }
+.house--2 { fill: light-dark(#f0d59f, #6a4c55); }
+.lit { fill: var(--s-lit); }
+.pane { fill: var(--s-pane); }
+.snow { fill: #fff; }
+.snow-line { fill: none; stroke: #fff; stroke-width: 5; stroke-linejoin: round; }
+.ground { fill: light-dark(#cfc3cf, #3d3347); }
+.ground--winter { fill: light-dark(#f4f4fa, #6e6c86); }
+.road { fill: light-dark(#8d8296, #28212f); }
+.trunk { fill: none; stroke: light-dark(#7a5a4c, #2f2430); stroke-width: 4; stroke-linecap: round; }
+.crown--spring { fill: light-dark(#8cc47a, #3f6a4e); }
+.crown--summer { fill: light-dark(#4f9a5c, #2f5a43); }
+.crown--autumn { fill: light-dark(#e09a3e, #96602f); }
+.crown-light { fill: #ffffff; opacity: .2; }
+.legs { stroke: light-dark(#3a2c40, #15101a); stroke-width: 4; stroke-linecap: round; }
+.coat--0 { fill: #b8407f; } .coat--1 { fill: #2f6f9f; } .coat--2 { fill: #d98a1f; } .coat--3 { fill: #4b3a78; } .coat--4 { fill: #3e8a6b; } .coat--5 { fill: #c9524a; }
+.skin--0 { fill: #f3c9a8; } .skin--1 { fill: #e7b48e; } .skin--2 { fill: #f7d8bf; }
+.hair--0 { fill: #3a2722; } .hair--1 { fill: #8a5a2c; } .hair--2 { fill: #d9b36a; } .hair--3 { fill: #6d6470; }
+.hat { fill: #7b2a6f; }
+.pole { stroke: #3a2c40; stroke-width: 1.5; }
+.umbrella { fill: #5b1b52; stroke: #ffffff66; }
+.worry { stroke: light-dark(#ad1f2d, #ff9a9a); stroke-width: 2; stroke-linecap: round; }
+.tower { fill: var(--s-stone); }
+.tower-edge, .plinth, .frieze { fill: var(--s-stone2); }
+.roof { fill: #6d2262; }
+.roof-face { fill: #8d3f80; }
+.hryvnia { fill: #ffd98f; font-size: 15px; }
+.sign { fill: #4a1443; }
+.porch { fill: light-dark(#ecd9d3, #6f5a6d); }
+.column { fill: light-dark(#fffaf2, #e6d8dc); }
+.column-edge { fill: light-dark(#d9c4bd, #a8949f); }
+.door { fill: #5b1b52; }
+.door-line { stroke: #f0b64f; stroke-width: 1.6; fill: none; }
+.stair { fill: light-dark(#d8c6c6, #857383); }
+.mast { stroke: light-dark(#6a5470, #bfa9c0); stroke-width: 2.5; }
+.wave { fill: #b8407f; }
+.crack { fill: none; stroke: light-dark(#5a2a3a, #2a1526); stroke-width: 2.6; stroke-linejoin: bevel; }
+.bag { fill: light-dark(#b39a6c, #7d6b4d); stroke: light-dark(#8a744b, #57492f); }
+.atm { fill: #5b1b52; }
+.atm-top { fill: #8d3f80; }
+.atm-word { fill: #fff; font-size: 5.4px; }
+.screen--good { fill: #1b6e43; } .screen--warn { fill: #a86400; } .screen--bad { fill: #ad1f2d; }
+.screen-word { fill: #fff; font-size: 8px; }
+.slot { fill: #2b1229; }
+.note { fill: #9fd3a8; }
+.kiosk { fill: light-dark(#f7e4c8, #6b5560); }
+.awning { fill: #fffaf2; }
+.awning-stripe { fill: #c9524a; }
+.led { fill: #1c1020; }
+.led-title { fill: #f3bfe0; font-size: 8.5px; }
+.led-rate { fill: #ffc65c; font-size: 20px; font-variant-numeric: tabular-nums; }
+.car { fill: #26324a; }
+.car-glass { fill: #9fc1d9; }
+.car-word { fill: #fff; font-size: 11px; }
+.wheel { fill: #14101a; stroke: #8d8296; stroke-width: 2.5; }
+.folder { fill: #f0b64f; }
+.crane__line, .crane__rope { fill: none; stroke: light-dark(#d98a1f, #c08a1e); stroke-width: 2.4; }
+.crane__rope { stroke: light-dark(#6a5470, #bfa9c0); stroke-width: 1.4; }
+.crane__cab { fill: #6d2262; }
+.crane__weight, .crane__load { fill: light-dark(#6a5470, #8f7b93); }
+.flake { fill: #fff; stroke: light-dark(#a9b6cf, #ffffff); stroke-width: .5; }
+.drop { stroke: light-dark(#dfe6f2, #8f9bb8); stroke-width: 1.6; opacity: .6; }
+.leaf { fill: #d98a1f; }
+.hot, .crane { cursor: pointer; }
+.hot:hover, .crane:hover { opacity: .82; }
+.walk { transform: translateX(300px); }
+.walk, .flakes, .rain, .leaf { pointer-events: none; }
+
+/* Рух не починається наново, коли екран перемальовують: фазу задає --now. */
+@media (prefers-reduced-motion: no-preference) {
+  .walk { animation: walk var(--time) linear infinite; animation-delay: calc(var(--d) - var(--now, 0s)); }
+  .walk--left { animation-direction: reverse; }
+  .step { animation: step .5s ease-in-out infinite alternate; animation-delay: calc(0s - var(--now, 0s)); }
+  .fidget { animation: step 1.3s ease-in-out infinite alternate; animation-delay: calc(var(--d) - var(--now, 0s)); }
+  .drift-x { animation: drift-x 60s ease-in-out infinite alternate; animation-delay: calc(var(--d) - var(--now, 0s)); }
+  .flake { animation: fall 14s linear infinite; animation-delay: calc(var(--d) - var(--now, 0s)); }
+  .leaf { animation: fall 11s linear infinite; animation-delay: calc(var(--d) - var(--now, 0s)); }
+  .drop { animation: rain .9s linear infinite; animation-delay: calc(var(--d) - var(--now, 0s)); }
+  .sway { transform-origin: 956px 62px; animation: sway 5s ease-in-out infinite alternate; animation-delay: calc(0s - var(--now, 0s)); }
+  .street--card .walk, .street--card .step, .street--card .drift-x { animation: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .flake:nth-child(3n) { transform: translateY(80px); } .flake:nth-child(3n + 1) { transform: translateY(170px); } .flake:nth-child(3n + 2) { transform: translateY(240px); }
+  .drop:nth-child(3n) { transform: translate(-20px, 90px); } .drop:nth-child(3n + 1) { transform: translate(-40px, 180px); } .drop:nth-child(3n + 2) { transform: translate(-60px, 270px); }
+  .walk:nth-of-type(even) { transform: translateX(980px); }
+}
+@keyframes walk { from { transform: translateX(-40px); } to { transform: translateX(1240px); } }
+@keyframes step { from { transform: translateY(0); } to { transform: translateY(-2px); } }
+@keyframes drift-x { from { transform: translateX(-24px); } to { transform: translateX(24px); } }
+@keyframes fall { to { transform: translate(-40px, 320px); } }
+@keyframes rain { to { transform: translate(-85px, 320px); } }
+@keyframes sway { from { transform: rotate(-2.5deg); } to { transform: rotate(2.5deg); } }

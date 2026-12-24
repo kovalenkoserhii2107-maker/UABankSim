@@ -1,6 +1,7 @@
 /** Оболонка: стартовий екран, шапка, розділи, панель подробиць, хід часу. */
 
 import './styles.css';
+import './street.css';
 import type { CommandParams } from '@uabanksim/core';
 import { toMln } from '@uabanksim/core';
 import { SCENARIOS, listScenarios, type SavedGame, type ScenarioId } from '@uabanksim/data';
@@ -26,6 +27,7 @@ import { bank, playerCases } from './tabs/bank.ts';
 import { map } from './tabs/map.ts';
 import { board, reports } from './tabs/oversight.ts';
 import { sheetHtml, type SheetId } from './tabs/sheets.ts';
+import { coverScene, street, streetHtml } from './street.ts';
 import { esc, facts, percent, plural, uah, weeksText } from './text.ts';
 
 const TABS = {
@@ -76,7 +78,7 @@ function intro(): string {
   const cards = listScenarios()
     .map(
       (s) =>
-        `<button type="button" class="scenario" data-do="choose" data-value="${s.id}" aria-pressed="${chosen === s.id}"><span>${s.startYear}–${s.startYear + Math.floor(((s.startMonth - 1) + s.weeks / 4 - 1) / 12)} · ${esc(s.difficulty)}</span><b>${esc(s.title)}</b><p>${esc(s.summary)}</p></button>`,
+        `<button type="button" class="scenario" data-do="choose" data-value="${s.id}" aria-pressed="${chosen === s.id}">${street(coverScene(s.id), 'street--card')}<span>${s.startYear}–${s.startYear + Math.floor(((s.startMonth - 1) + s.weeks / 4 - 1) / 12)} · ${esc(s.difficulty)}</span><b>${esc(s.title)}</b><p>${esc(s.summary)}</p></button>`,
     )
     .join('');
   return `<header class="hero"><div class="hero__text"><h1>Керуйте українським банком</h1>
@@ -120,7 +122,7 @@ function game(session: Session): string {
       <button type="button" class="button button--quiet top__exit" data-do="restart">Вийти</button></div>
       <div class="top__row top__row--nav"><nav class="tabs" role="tablist" aria-label="Розділи">${nav}</nav><div class="steps" role="group" aria-label="Прожити час">${steps}</div></div></header>
     <div class="status" role="status" aria-live="polite">${screen.message ? esc(screen.message) : burning.length > 0 ? `Цього тижня спливає строк: ${esc(burning.map((c) => c.title).join('; '))}` : ''}</div>
-    <main class="band" id="panel" role="tabpanel" aria-labelledby="tab-${screen.tab}"${behind}>${panel(session)}</main>${screen.sheet ? sheetHtml(session, screen.sheet, shownSheet !== screen.sheet) : ''}`;
+    ${screen.tab === 'bank' && screen.result === null ? `<div${behind}>${streetHtml(sim)}</div>` : ''}<main class="band" id="panel" role="tabpanel" aria-labelledby="tab-${screen.tab}"${behind}>${panel(session)}</main>${screen.sheet ? sheetHtml(session, screen.sheet, shownSheet !== screen.sheet) : ''}`;
 }
 
 /** Панель, що вже на екрані: повторно вона не виїжджає. */
@@ -148,6 +150,8 @@ function render(): void {
   });
   const open = [...root.querySelectorAll<HTMLDetailsElement>('details[open]')].map((d) => d.id);
   const sameSheet = shownSheet === screen.sheet;
+  // Розмітка нова, а рух триває: анімації беруть фазу з цього годинника.
+  document.documentElement.style.setProperty('--now', `${(performance.now() / 1000).toFixed(2)}s`);
   root.innerHTML = screen.session ? game(screen.session) : intro();
   for (const [selector, left, top] of scrolls) {
     const node = root.querySelector(selector);

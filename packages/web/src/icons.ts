@@ -34,6 +34,7 @@ const PATHS = {
   forward: 'M3 5l8 7-8 7zM12 5l8 7-8 7z',
   stop: 'M6 6h12v12H6z',
   close: 'M5 5l14 14M19 5L5 19',
+  clock: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5.5l3.5 2',
   arrow: 'M4 12h16M14 6l6 6-6 6',
 } as const;
 
@@ -46,6 +47,12 @@ const CASES: Readonly<Record<string, IconName>> = {
   smear: 'megaphone', cyber: 'bolt', fraud: 'alert', sponsorship: 'star', poaching: 'people', 'rival-collapse': 'bank', invasion: 'shield',
   inspection: 'eye', promotion: 'star', restructuring: 'business', 'credit-committee': 'business', 'directed-loan': 'handshake', payroll: 'people', dividends: 'pie',
 };
+const SOURCES: Readonly<Record<string, IconName>> = {
+  deposits: 'people', lending: 'cash', corporate: 'business', treasury: 'dollar', network: 'office', projects: 'chip', regulator: 'eye', board: 'board', career: 'star', accounting: 'pie', demand: 'megaphone',
+};
+/** Хто приніс новину. */
+export const sourceIcon = (source: string): IconName => SOURCES[source] ?? 'alert';
+
 export const caseIcon = (kind: string): IconName => CASES[kind] ?? 'alert';
 
 const PROJECT_ICONS: Readonly<Record<string, IconName>> = {

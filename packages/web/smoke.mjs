@@ -99,6 +99,12 @@ async function desktop() {
   assert.equal(await tab.inputValue('#lever-cutoff'), '0.8');
   await closeSheet(tab);
 
+  // Вулиця — теж керування: банкомат відкриває запас грошей.
+  await tab.locator('.street--main [data-value="vital-lcr"]').click();
+  assert.match(await tab.textContent('#sheet-title'), /Готові гроші/);
+  await closeSheet(tab);
+  assert.match(await tab.textContent('.outside figcaption'), /Жовтень/);
+
   // Порада виконується й зникає.
   const advice = await tab.textContent('.tip-card h3');
   await tab.click('.tip-card .button--main');

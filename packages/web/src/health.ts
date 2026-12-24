@@ -55,7 +55,7 @@ const SPARK = 26;
 /** Лінія за останні пів року; без осей, бо точні числа — у подробицях. */
 function spark(history: readonly Sample[], series: Vital['series']): string {
   const values = history.slice(-SPARK).map(series);
-  if (values.length < 3) return '<svg class="spark" viewBox="0 0 100 20" aria-hidden="true"></svg>';
+  if (values.length < 3) return '';
   const [low, high] = [Math.min(...values), Math.max(...values)];
   // Дрібне тремтіння не розтягуємо на всю висоту.
   const span = Math.max(high - low, Math.abs(high) * 0.08, 1e-9);
@@ -64,13 +64,23 @@ function spark(history: readonly Sample[], series: Vital['series']): string {
   return `<svg class="spark" viewBox="0 0 100 20" preserveAspectRatio="none" aria-hidden="true"><polyline points="${points}"/></svg>`;
 }
 
-export const meter = (v: Vital): string =>
-  `<span class="meter meter--${v.tone}"><i style="width:${(Math.max(0, Math.min(1, v.level)) * 100).toFixed(1)}%"></i>${v.limit === undefined ? '' : `<s style="left:${v.limit * 100}%"></s>`}</span>`;
+/** Півколо зі стрілкою: далеко чи близько до межі, видно не читаючи. */
+export function dial(level: number, tone: Tone, limit?: number): string {
+  const share = Math.max(0, Math.min(1, level));
+  const at = (part: number, radius: number): string => {
+    const angle = Math.PI * (1 - part);
+    return `${(50 + Math.cos(angle) * radius).toFixed(1)} ${(50 - Math.sin(angle) * radius).toFixed(1)}`;
+  };
+  const arc = 'M8 50a42 42 0 0 1 84 0';
+  return `<svg class="dial dial--${tone}" viewBox="0 0 100 58" aria-hidden="true"><path class="dial__track" d="${arc}" pathLength="100"/><path class="dial__value" d="${arc}" pathLength="100" stroke-dasharray="${(share * 100).toFixed(1)} 200"/>${
+    limit === undefined ? '' : `<path class="dial__limit" d="M${at(limit, 34)}L${at(limit, 50)}"/>`
+  }<path class="dial__needle" d="M50 50L${at(share, 30)}"/><circle class="dial__hub" cx="50" cy="50" r="5"/></svg>`;
+}
 
 export const vitalsHtml = ({ sim, history }: Session): string =>
   `<section class="vitals" aria-label="Здоров’я банку">${vitals(sim)
     .map(
       (v) => `<button type="button" class="vital vital--${v.tone}" id="vital-${v.id}" data-do="sheet" data-value="vital-${v.id}">
-        <span class="vital__title">${icon(v.icon)}${esc(v.title)}</span><b>${esc(v.text)}</b><em>${esc(v.word)}</em>${spark(history, v.series)}</button>`,
+        <span class="vital__title">${icon(v.icon)}${esc(v.title)}</span>${dial(v.level, v.tone, v.limit)}<span class="vital__text"><b>${esc(v.text)}</b><em>${esc(v.word)}</em></span>${spark(history, v.series)}</button>`,
     )
     .join('')}</section>`;

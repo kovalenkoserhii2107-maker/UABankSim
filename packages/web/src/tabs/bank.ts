@@ -2,12 +2,15 @@
 
 import { WEEKS_IN_YEAR, toMln, type Area, type LogRecord, type OpenCase, type Simulation } from '@uabanksim/core';
 import { AREA_TITLES, advise, type Advice } from '@uabanksim/modules';
-import { chart, divergingBars } from '../charts.ts';
+import { chart, waterfall, type ChartEvent } from '../charts.ts';
 import { flowHtml, shortMln } from '../flow.ts';
 import { vitalsHtml } from '../health.ts';
-import { caseIcon, icon, projectIcon, type IconName } from '../icons.ts';
+import { caseIcon, icon, projectIcon, sourceIcon, type IconName } from '../icons.ts';
+import { head, portrait, sender } from '../portraits.ts';
+import { prop } from '../props.ts';
 import type { Session, Verdict } from '../session.ts';
-import { badge, esc, facts, negate, signed, weeksText, type Tone } from '../text.ts';
+import { openingScene, readScene, storeys, street } from '../street.ts';
+import { badge, esc, facts, negate, plural, signed, weeksText, type Tone } from '../text.ts';
 import { section } from './common.ts';
 
 export function bank(session: Session, result: Verdict | null, chosenCase: number | null, allTips: boolean): string {
@@ -52,9 +55,9 @@ function caseCard(sim: Simulation, c: OpenCase): string {
   const left = c.expiresWeek - sim.ticks + 1;
   const fallback = c.options.find((o) => o.id === c.fallback)?.label ?? '';
   return `<article class="case${c.urgent ? ' case--urgent' : ''}">
-    <header>${icon(caseIcon(c.kind), 'case__icon')}<span>${esc(c.from)}</span><span class="case__due">${left <= 1 ? 'вирішити зараз' : `ще ${weeksText(left)}`}</span></header>
+    <header>${portrait(sender(c.kind), c.urgent ? 'bad' : c.kind === 'promotion' || c.kind === 'dividends' ? 'good' : 'plain')}<div><span>${esc(c.from)}</span><span class="case__due">${icon('clock')}${left <= 1 ? 'вирішити зараз' : `ще ${weeksText(left)}`}</span></div>${prop(c.kind)}</header>
     <h2>${esc(c.title)}</h2><p>${esc(c.body)}</p>
-    ${c.facts ? `<dl class="tiles">${c.facts.map(([l, v]) => `<div><dt>${esc(l)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>` : ''}
+    ${c.facts ? `<dl class="tiles">${c.facts.map(fact).join('')}</dl>` : ''}
     <div class="options">${c.options
       .map((o) => {
         const advised = o.id === c.advice?.option;
@@ -65,6 +68,13 @@ function caseCard(sim: Simulation, c: OpenCase): string {
       .join('')}</div>
     <p class="hint">Якщо не відповісти: ${esc(fallback)}</p>
   </article>`;
+}
+
+/** Літерний рейтинг показуємо на шкалі, решту — числом. */
+function fact([label, value]: readonly [string, string]): string {
+  const [, letter, note] = /^([A-E]) — (.+)$/.exec(value) ?? [];
+  if (!letter) return `<div><dt>${esc(label)}</dt><dd>${esc(value)}</dd></div>`;
+  return `<div class="tiles__wide"><dt>${esc(label)}: ${esc(note ?? '')}</dt><dd class="grade">${[...'ABCDE'].map((l) => `<i class="grade--${l}"${l === letter ? ' aria-current="true"' : ' aria-hidden="true"'}>${l}</i>`).join('')}</dd></div>`;
 }
 
 // --- Порадник ---------------------------------------------------------------------
@@ -83,7 +93,7 @@ function tip(a: Advice): string {
   const more = look
     ? `<button type="button" class="button button--quiet" id="more-${a.id}" data-do="sheet" data-value="${look}">Подробиці</button>`
     : '<button type="button" class="button button--quiet" data-do="tab" data-value="map">На карті</button>';
-  return `<li class="tip-card tip-card--${a.tone}">${icon(picture, 'tip-card__icon')}<div><h3>${esc(a.title)} ${badge(a.tone, TIP_WORD[a.tone])}</h3><p>${esc(a.reason)}</p>
+  return `<li class="tip-card tip-card--${a.tone}"><span class="tip-card__who">${portrait(head(a.area), a.tone)}${icon(picture)}</span><div><h3>${esc(a.title)} ${badge(a.tone, TIP_WORD[a.tone])}</h3><p>${esc(a.reason)}</p>
     <div class="tip-card__do"><button type="button" class="button button--main" data-command="${a.command.type}" data-params="${esc(JSON.stringify(a.command.params))}">${esc(a.label)}</button>${more}</div></div></li>`;
 }
 
@@ -100,9 +110,9 @@ function team(sim: Simulation): string {
 
 // --- Прибуток --------------------------------------------------------------------
 
-export function profitDrivers(sim: Simulation): string {
+export function profitDrivers(sim: Simulation, weeks = 4): string {
   if (sim.ticks === 0) return '<p class="hint">З’явиться після першого тижня: що принесло гроші, а що їх з’їло.</p>';
-  const i = sim.incomeOver(4);
+  const i = sim.incomeOver(weeks);
   const row = (label: string, value: typeof i.netProfit, strong = false) => ({ label, value: toMln(value), text: signed(value), strong });
   const rows = [
     row('Чисті відсотки', i.netInterestIncome),
@@ -113,8 +123,8 @@ export function profitDrivers(sim: Simulation): string {
     row('Резерви під кредити', negate(i.provisionCharge)),
     row('Штрафи та втрати', negate({ ...i.penalties, minor: i.penalties.minor + i.otherLoss.minor })),
     row('Податок', negate(i.tax)),
-  ].filter((r) => r.value !== 0);
-  return divergingBars([...rows, row('Чистий прибуток', i.netProfit, true)]);
+  ].filter((r) => Math.abs(r.value) >= 0.0005);
+  return waterfall([...rows, row('Чистий прибуток', i.netProfit, true)]);
 }
 
 const mlnAxis = (v: number): string => (Math.abs(v) >= 1000 ? `${(v / 1000).toLocaleString('uk-UA', { maximumFractionDigits: 2 })} млрд` : `${Math.round(v).toLocaleString('uk-UA')} млн`);
@@ -134,6 +144,20 @@ export function equityChart({ history, sim }: Session): string {
     title: 'Капітал', series: [{ name: 'Капітал', values: months.map((h) => h.equity) }], format: mlnAxis,
     label: (i) => sim.calendar.formatShort(months[i]?.week ?? 0), ...(war === null ? {} : { mark: { index: war / 4, text: '24 лютого' } }),
   });
+}
+
+/** Літопис: капітал і події, що його зрушили. */
+export function chronicle({ history, sim }: Session): string {
+  if (history.length < 6) return '<p class="hint">З’явиться, щойно проживете кілька тижнів: лінія капіталу й події, що її зрушили.</p>';
+  const war = warWeek(sim);
+  const events: ChartEvent[] = [];
+  for (const { week, severity, message } of sim.logs) {
+    if ((severity === 'critical' || severity === 'success') && week + 1 < history.length) events.push({ index: week + 1, tone: TONE[severity], text: message.length > 90 ? `${message.slice(0, 88)}…` : message });
+  }
+  return `${chart('chronicle', {
+    title: 'Капітал тиждень за тижнем', series: [{ name: 'Капітал', values: history.map((h) => h.equity) }], format: mlnAxis, events,
+    label: (i) => sim.calendar.formatShort(history[i]?.week ?? 0), ...(war === null ? {} : { mark: { index: war, text: '24 лютого' } }),
+  })}<p class="hint"><i class="key owner--good"></i>добра новина <i class="key owner--bad"></i>удар. Наведіть або торкніться, щоб згадати.</p>`;
 }
 
 export function volumesChart({ history, sim }: Session): string {
@@ -156,17 +180,21 @@ function feed({ sim, fresh }: Session): string {
   const records = [...sim.logs].reverse().slice(0, 30);
   if (records.length === 0) return '<p class="hint">Поки що тихо.</p>';
   return `<ol class="feed" id="feed" tabindex="0" aria-label="Стрічка подій">${records
-    .map((r) => `<li class="feed__item feed__item--${TONE[r.severity]}${latest.has(r) ? ' feed__item--new' : ''}"><time>${esc(sim.calendar.format(r.week))}${WORD[r.severity] ? ` · ${WORD[r.severity]}` : ''}</time>${esc(r.message)}</li>`)
+    .map((r) => `<li class="feed__item feed__item--${TONE[r.severity]}${latest.has(r) ? ' feed__item--new' : ''}">${icon(sourceIcon(r.source))}<div><time>${esc(sim.calendar.format(r.week))}${WORD[r.severity] ? ` · ${WORD[r.severity]}` : ''}</time>${esc(r.message)}</div></li>`)
     .join('')}</ol>`;
 }
 
+const storeysText = (floors: number): string => `${plural(floors + 1, 'поверх', 'поверхи', 'поверхів')}`;
+
 // --- Кінець гри --------------------------------------------------------------------------
 
-function finale({ sim, history }: Session, result: Verdict): string {
+function finale({ sim, history, scenario }: Session, result: Verdict): string {
+  const [was, now] = [openingScene(scenario.id), readScene(sim)];
   const lost = sim.state.outcome?.kind === 'defeat';
   const mln = (v: number): string => `${v < 0 ? '−' : ''}${Math.round(Math.abs(v)).toLocaleString('uk-UA')} млн ₴`;
   return `<section class="finale${lost ? ' finale--lost' : ''}" id="finale"><p>${esc(sim.calendar.format(sim.week))}</p><h2>${esc(result.grade)}</h2>
     <p>${esc(sim.state.outcome?.message ?? '')} ${esc(result.text)}</p>
+    <div class="then-now"><figure>${street(was, 'street--card')}<figcaption>Прийняли: ${storeysText(storeys(was.assets))}</figcaption></figure><figure>${street(now, 'street--card')}<figcaption>Лишаєте: ${storeysText(storeys(now.assets))}</figcaption></figure></div>
     ${facts([
       ['Створено вартості', mln(result.created)],
       ['Заступники без вас', result.deputiesSurvived ? mln(result.deputies) : 'теж утратили б банк'],

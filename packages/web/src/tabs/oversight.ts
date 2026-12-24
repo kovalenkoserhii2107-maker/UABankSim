@@ -1,6 +1,6 @@
 /** Рада і НБУ: чого від вас чекають. Звіти: бухгалтерія без прикрас. */
 
-import { RATIO_LIMITS, WEEKS_IN_YEAR, reportLineTitle, type Money, type Simulation } from '@uabanksim/core';
+import { RATIO_LIMITS, WEEKS_IN_YEAR, reportLineTitle, toMln, type Money, type Simulation } from '@uabanksim/core';
 import {
   KPI_TITLES,
   RECAPITALISATION_WEEKS,
@@ -18,10 +18,12 @@ import {
   type Stance,
 } from '@uabanksim/modules';
 import { chart } from '../charts.ts';
-import { lcrText } from '../health.ts';
+import { dial, lcrText } from '../health.ts';
 import { choiceHtml } from '../levers.ts';
 import type { Session } from '../session.ts';
 import { badge, decimal, esc, facts, percent, ratioText, uah, weeksText, type Tone } from '../text.ts';
+import { boardTable } from '../portraits.ts';
+import { chronicle, profitDrivers } from './bank.ts';
 import { areaBar, capitalForm, section, table } from './common.ts';
 
 // --- Рада ----------------------------------------------------------------------------
@@ -36,7 +38,7 @@ function plan(sim: Simulation): string {
     .map((k) => {
       const value = kpiValue(sim, k.id);
       const met = kpiMet(k, value);
-      return `<li class="goal goal--${met ? 'good' : 'bad'}"><span>${esc(KPI_TITLES[k.id])}</span><b>${esc(kpiText(k.id, value))}</b><small>треба ${isUpperBound(k.id) ? 'до' : 'від'} ${esc(percent(k.target, 0))}</small>${badge(met ? 'good' : 'bad', met ? 'виконано' : 'нижче плану')}</li>`;
+      return `<li class="goal goal--${met ? 'good' : 'bad'}"><span>${esc(KPI_TITLES[k.id])}</span>${dial(k.target > 0 ? value / (2 * k.target) : 0.5, met ? 'good' : 'bad', 0.5)}<b>${esc(kpiText(k.id, value))}</b><small>треба ${isUpperBound(k.id) ? 'до' : 'від'} ${esc(percent(k.target, 0))}</small>${badge(met ? 'good' : 'bad', met ? 'виконано' : 'нижче плану')}</li>`;
     })
     .join('');
   const soon = board.kpis
@@ -44,7 +46,7 @@ function plan(sim: Simulation): string {
     .map((k) => `${KPI_TITLES[k.id]} — ${isUpperBound(k.id) ? 'не більше' : 'від'} ${percent(k.target, 0)} з ${k.fromQuarter ?? 1}-го кварталу`)
     .join('; ');
   const career = sim.state.hasSlice('career') ? sim.state.slice<CareerState>('career') : null;
-  return `${career ? `<p class="hint">Ваша посада: ${esc(career.ranks[career.rank] ?? '')}.</p>` : ''}<ul class="goals">${rows}</ul>${soon ? `<p class="hint">Згодом: ${esc(soon)}.</p>` : ''}<p class="hint">Рада підбиває підсумок щокварталу. Виконані пункти додають довіри, невиконані — забирають.</p>${capitalForm(sim)}`;
+  return `${career ? `<p class="hint">Ваша посада: ${esc(career.ranks[career.rank] ?? '')}.</p>` : ''}<div class="plan"><div>${boardTable(board.confidence)}<p class="board-word">Довіра ради: <b>${Math.round(board.confidence)} зі 100</b></p></div><ul class="goals">${rows}</ul></div>${soon ? `<p class="hint">Згодом: ${esc(soon)}.</p>` : ''}<p class="hint">Рада підбиває підсумок щокварталу. Виконані пункти додають довіри, невиконані — забирають.</p>${capitalForm(sim)}`;
 }
 
 // --- НБУ -----------------------------------------------------------------------------
@@ -54,13 +56,17 @@ export function board({ sim, history }: Session): string {
   const { grades, total } = camels(sim);
   const state = regulatorState(sim);
   const locked = sim.state.isDeputised('risk') || !sim.state.isAlive;
-  const has = (code: string): string => (r.breaches.some((b) => b.code === code) ? badge('bad', 'порушено') : badge('good', 'виконано'));
+  /** `level` і `limit` — місце на шкалі приладу: значення й межа НБУ. */
+  const ratio = (code: string, title: string, text: string, rule: string, level: number, limit: number): string => {
+    const bad = r.breaches.some((b) => b.code === code);
+    return `<li class="goal goal--${bad ? 'bad' : 'good'}"><span>${title}</span>${dial(level, bad ? 'bad' : 'good', limit)}<b>${esc(text)}</b><small>${rule}</small>${bad ? badge('bad', 'порушено') : badge('good', 'виконано')}</li>`;
+  };
   const ratios = [
-    ['Н1. Регулятивний капітал', esc(uah(r.regulatoryCapital)), `від ${RATIO_LIMITS.h1MinCapitalMln} млн ₴`, has('H1')],
-    ['Н2. Капітал до ризикових активів', esc(ratioText(r.h2)), `від ${percent(RATIO_LIMITS.h2Min, 0)}`, has('H2')],
-    ['Н7. Найбільший позичальник', esc(percent(r.h7)), `до ${percent(RATIO_LIMITS.h7Max, 0)} капіталу`, has('H7')],
-    ['LCR. Покриття відпливу', esc(lcrText(r.lcr)), `від ${percent(RATIO_LIMITS.lcrMin, 0)}`, has('LCR')],
-    ['Валютна позиція', esc(percent(r.fxPositionRatio)), `до ±${percent(RATIO_LIMITS.fxPositionMax, 0)} капіталу`, has('FX')],
+    ratio('H1', 'Н1. Регулятивний капітал', uah(r.regulatoryCapital), `від ${RATIO_LIMITS.h1MinCapitalMln} млн ₴`, toMln(r.regulatoryCapital) / (4 * RATIO_LIMITS.h1MinCapitalMln), 0.25),
+    ratio('H2', 'Н2. Капітал до ризиків', ratioText(r.h2), `від ${percent(RATIO_LIMITS.h2Min, 0)}`, r.h2 / (4 * RATIO_LIMITS.h2Min), 0.25),
+    ratio('H7', 'Н7. Найбільший позичальник', percent(r.h7), `до ${percent(RATIO_LIMITS.h7Max, 0)} капіталу`, r.h7 / (RATIO_LIMITS.h7Max / 0.75), 0.75),
+    ratio('LCR', 'LCR. Покриття відпливу', lcrText(r.lcr), `від ${percent(RATIO_LIMITS.lcrMin, 0)}`, r.lcr / (4 * RATIO_LIMITS.lcrMin), 0.25),
+    ratio('FX', 'Валютна позиція', percent(r.fxPositionRatio), `до ±${percent(RATIO_LIMITS.fxPositionMax, 0)} капіталу`, Math.abs(r.fxPositionRatio) / (RATIO_LIMITS.fxPositionMax / 0.75), 0.75),
   ];
   const tone = (score: number): Tone => (score <= 2 ? 'good' : score === 3 ? 'warn' : 'bad');
   const word = ['', 'сильно', 'добре', 'посередньо', 'слабко', 'критично'];
@@ -77,7 +83,7 @@ export function board({ sim, history }: Session): string {
     ${macro.forbearance ? '<p class="notice">Воєнний стан: НБУ не штрафує за нормативи й не приходить з перевірками до лютого 2023 року.</p>' : ''}
     ${state.weeksUndercapitalised > 0 ? `<p class="notice notice--bad">Капіталу бракує вже ${weeksText(state.weeksUndercapitalised)}. На ${RECAPITALISATION_WEEKS + 1}-й НБУ відкличе ліцензію.</p>` : ''}
     ${fxLicenceSuspended(sim) ? '<p class="notice notice--bad">Валютну ліцензію призупинено: позицію можна лише закривати.</p>' : ''}
-    ${section('Нормативи', table(['Норматив', 'Зараз', 'Вимога', 'Стан'], ratios, 'fold'))}
+    ${section('Нормативи', `<ul class="goals">${ratios.join('')}</ul>`)}
     <div class="halves">
       ${section('Резерви', `${choiceHtml(sim, 'prudence')}${facts([
         ['Потрібно за моделлю', uah(r.requiredAllowance)],
@@ -86,7 +92,7 @@ export function board({ sim, history }: Session): string {
       ])}`)}
       ${section('Фінмоніторинг', `<div class="options">${stances}</div>`)}
     </div>
-    ${section(`Рейтинг CAMELS: ${decimal(total, 1)}`, `<ul class="camels">${grades.map((g) => `<li><b>${g.letter}</b><span>${esc(g.title)}</span>${badge(tone(g.score), `${g.score} — ${word[g.score]}`)}</li>`).join('')}</ul><p class="hint">Одиниця — найкраще, п’ятірка — найгірше. З оцінкою понад 3,4 НБУ не дасть рефінансування.</p>`)}
+    ${section(`Рейтинг CAMELS: ${decimal(total, 1)}`, `<ul class="camels">${grades.map((g) => `<li><b>${g.letter}</b><span>${esc(g.title)}</span><i class="steps5 steps5--${tone(g.score)}" aria-hidden="true">${[1, 2, 3, 4, 5].map((n) => `<s${n <= 6 - g.score ? ' class="on"' : ''}></s>`).join('')}</i>${badge(tone(g.score), `${g.score} — ${word[g.score]}`)}</li>`).join('')}</ul><p class="hint">Одиниця — найкраще, п’ятірка — найгірше. З оцінкою понад 3,4 НБУ не дасть рефінансування.</p>`)}
     ${section('Економіка країни', `${facts([
       ['Облікова ставка НБУ', percent(macro.keyRate)],
       ['Інфляція за рік', percent(macro.inflation)],
@@ -103,7 +109,8 @@ const PERIODS = [
   [String(WEEKS_IN_YEAR), 'Рік'],
 ] as const;
 
-export function reports({ sim, entries: posted }: Session, period: string): string {
+export function reports(session: Session, period: string): string {
+  const { sim, entries: posted } = session;
   const sheet = sim.balanceSheet();
   const lines = (map: ReadonlyMap<string, Money>): string[][] =>
     [...map].filter(([, v]) => Math.abs(v.minor) > 100).sort((a, b) => b[1].minor - a[1].minor).map(([line, v]) => [esc(reportLineTitle(line)), esc(uah(v))]);
@@ -131,10 +138,12 @@ export function reports({ sim, entries: posted }: Session, period: string): stri
   ];
   const entries = [...posted].reverse();
   const pick = PERIODS.map(([id, title]) => `<button type="button" class="pill" data-do="period" data-value="${id}" aria-pressed="${id === period}">${title}</button>`).join('');
-  return `<div class="halves">
+  return `${section('Літопис', chronicle(session))}
+    ${section('З чого склався результат', `<div class="pills" role="group" aria-label="Період">${pick}</div>${profitDrivers(sim, Number(period))}`)}
+    <div class="halves">
       ${section('Баланс', `<h3>Активи</h3>${table(['Стаття', 'Сума'], [...lines(sheet.assetLines), ['<b>Усього активів</b>', `<b>${plain(sheet.totalAssets)}</b>`]])}
         <h3>Зобов’язання й капітал</h3>${table(['Стаття', 'Сума'], [...lines(sheet.liabilityLines), ...lines(sheet.equityLines), ['<b>Усього</b>', `<b>${plain({ ...sheet.totalLiabilities, minor: sheet.totalLiabilities.minor + sheet.totalEquity.minor })}</b>`]])}`)}
-      ${section('Прибутки та збитки', `<div class="pills" role="group" aria-label="Період">${pick}</div>${table(['Стаття', 'Сума'], income)}<p class="hint">Витрати до доходів: ${esc(percent(i.costIncomeRatio, 0))}. Період: останні ${weeksText(i.weeks)}.</p>`)}
+      ${section('Прибутки та збитки', `${table(['Стаття', 'Сума'], income)}<p class="hint">Витрати до доходів: ${esc(percent(i.costIncomeRatio, 0))}. Період: останні ${weeksText(i.weeks)}.</p>`)}
     </div>
     ${section('Останні проводки', table(['Операція', 'Дебет', 'Кредит', 'Сума'], entries.map((e) => {
       const side = (s: 'debit' | 'credit'): string => esc([...new Set(e.postings.filter((p) => p.side === s).map((p) => p.account))].join(', '));

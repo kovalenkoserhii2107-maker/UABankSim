@@ -1,6 +1,6 @@
 /** Лінійний графік: одна вісь, перехрестя з підказкою, легенда для двох рядів. */
 
-import { esc } from './text.ts';
+import { esc, type Tone } from './text.ts';
 
 export interface Series {
   readonly name: string;
@@ -16,6 +16,14 @@ export interface Chart {
   readonly fromZero?: boolean;
   /** Позначка на осі часу, наприклад, 24 лютого. */
   readonly mark?: { readonly index: number; readonly text: string };
+  /** Події, позначені кружечками на першому ряді. */
+  readonly events?: readonly ChartEvent[];
+}
+
+export interface ChartEvent {
+  readonly index: number;
+  readonly tone: Tone;
+  readonly text: string;
 }
 
 const HEIGHT = 200;
@@ -78,6 +86,15 @@ function draw(box: HTMLElement): void {
   const lines = definition.series
     .map((s, n) => `<polyline class="line line--${n + 1}" points="${s.values.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(' ')}"/>`)
     .join('');
+  // Тло під єдиною лінією: видно масу, а не лише напрям.
+  const only = definition.series.length === 1 ? definition.series[0] : undefined;
+  const area = only && only.values.length > 1
+    ? `<path class="area" d="M${x(0).toFixed(1)} ${y(Math.max(bottom, 0)).toFixed(1)}L${only.values.map((v, i) => `${x(i).toFixed(1)} ${y(v).toFixed(1)}`).join('L')}L${x(only.values.length - 1).toFixed(1)} ${y(Math.max(bottom, 0)).toFixed(1)}Z"/>`
+    : '';
+  const events = definition.events ?? [];
+  const pins = events
+    .map((e) => `<circle class="event event--${e.tone}" r="6" cx="${x(e.index).toFixed(1)}" cy="${y(definition.series[0]?.values[e.index] ?? 0).toFixed(1)}"/>`)
+    .join('');
   const ends = definition.series
     .map((s, n) => `<circle class="dot dot--${n + 1}" r="4" cx="${x(s.values.length - 1)}" cy="${y(s.values[s.values.length - 1] ?? 0)}"/>`)
     .join('');
@@ -86,7 +103,7 @@ function draw(box: HTMLElement): void {
     mark && mark.index > 0 && mark.index < length
       ? `<line class="mark" x1="${x(mark.index)}" x2="${x(mark.index)}" y1="${PAD.top}" y2="${HEIGHT - PAD.bottom}"/><text class="mark-text" x="${x(mark.index) + (x(mark.index) > width - 90 ? -5 : 5)}" y="${PAD.top - 8}" text-anchor="${x(mark.index) > width - 90 ? 'end' : 'start'}">${esc(mark.text)}</text>`
       : '';
-  box.innerHTML = `<svg width="${width}" height="${HEIGHT}" role="img" aria-label="${esc(definition.title)}">${grid}${event}${lines}${ends}${dates}<line class="cross" y1="${PAD.top}" y2="${HEIGHT - PAD.bottom}" visibility="hidden"/></svg><div class="tip" hidden></div>`;
+  box.innerHTML = `<svg width="${width}" height="${HEIGHT}" role="img" aria-label="${esc(definition.title)}">${grid}${area}${event}${lines}${ends}${pins}${dates}<line class="cross" y1="${PAD.top}" y2="${HEIGHT - PAD.bottom}" visibility="hidden"/></svg><div class="tip" hidden></div>`;
 
   const cross = box.querySelector('.cross') as SVGLineElement;
   const tip = box.querySelector('.tip') as HTMLElement;
@@ -103,7 +120,7 @@ function draw(box: HTMLElement): void {
     cross.setAttribute('x2', String(x(index)));
     cross.setAttribute('visibility', 'visible');
     tip.hidden = false;
-    tip.innerHTML = `<b>${esc(definition.label(index))}</b>${definition.series.map((s, n) => `<span><i class="key key--${n + 1}"></i>${esc(s.name)}: ${esc(definition.format(s.values[index] ?? 0))}</span>`).join('')}`;
+    tip.innerHTML = `<b>${esc(definition.label(index))}</b>${definition.series.map((s, n) => `<span><i class="key key--${n + 1}"></i>${esc(s.name)}: ${esc(definition.format(s.values[index] ?? 0))}</span>`).join('')}${events.filter((e) => e.index === index).map((e) => `<span class="tip__event">${esc(e.text)}</span>`).join('')}`;
     const left = x(index) + 12;
     tip.style.left = `${left + tip.offsetWidth > width ? Math.max(0, x(index) - tip.offsetWidth - 12) : left}px`;
   };
@@ -117,18 +134,21 @@ export interface Bar {
   readonly strong?: boolean;
 }
 
-/** Смужки від спільного нуля: що додало, а що забрало. */
-export function divergingBars(rows: readonly Bar[]): string {
-  const most = Math.max(...rows.map((r) => Math.abs(r.value)), 1e-9);
-  const low = Math.max(0, ...rows.map((r) => -r.value));
-  const high = Math.max(0, ...rows.map((r) => r.value));
-  const span = low + high || most;
-  const zero = (low / span) * 100;
-  return `<div class="bars">${rows
-    .map((r) => {
-      const size = (Math.abs(r.value) / span) * 100;
-      const left = r.value < 0 ? zero - size : zero;
-      return `<div class="bar${r.strong ? ' bar--strong' : ''}"><span class="bar__label">${esc(r.label)}</span><span class="bar__track"><i class="${r.value < 0 ? 'bar__minus' : 'bar__plus'}" style="left:${left.toFixed(2)}%;width:${size.toFixed(2)}%"></i><b style="left:${zero.toFixed(2)}%"></b></span><span class="bar__value">${esc(r.text)}</span></div>`;
+/** Водоспад: кожна смужка починається там, де скінчилась попередня, а підсумок — від нуля. */
+export function waterfall(rows: readonly Bar[]): string {
+  let sum = 0;
+  const spans = rows.map((r) => {
+    const from = r.strong ? 0 : sum;
+    if (!r.strong) sum += r.value;
+    return { row: r, from, to: from + r.value };
+  });
+  const low = Math.min(0, ...spans.flatMap((s) => [s.from, s.to]));
+  const high = Math.max(0, ...spans.flatMap((s) => [s.from, s.to]));
+  const at = (v: number): number => ((v - low) / (high - low || 1)) * 100;
+  return `<div class="bars">${spans
+    .map(({ row, from, to }) => {
+      const kind = row.strong ? (row.value < 0 ? 'bar__loss' : 'bar__total') : row.value < 0 ? 'bar__minus' : 'bar__plus';
+      return `<div class="bar${row.strong ? ' bar--strong' : ''}"><span class="bar__label">${esc(row.label)}</span><span class="bar__track"><i class="${kind}" style="left:${at(Math.min(from, to)).toFixed(2)}%;width:${Math.max(0.5, Math.abs(at(to) - at(from))).toFixed(2)}%"></i><b style="left:${at(0).toFixed(2)}%"></b></span><span class="bar__value">${esc(row.text)}</span></div>`;
     })
     .join('')}</div>`;
 }
