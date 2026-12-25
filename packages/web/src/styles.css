@@ -686,3 +686,48 @@ details summary { min-height: 44px; display: flex; align-items: center; cursor: 
   .flow__node { padding-inline: 11px 0; }
   .flow__side--out .flow__node { padding-inline: 0 11px; }
 }
+
+/* Термінали */
+.pos { display: block; width: 76px; }
+.pos__body { fill: light-dark(#26324a, #3c4a6b); }
+.pos__screen { fill: #bfe9d0; }
+.pos__word { fill: #14301f; font: 600 11px var(--display); }
+.pos__key { fill: #8d9ab5; }
+.pos__paper { fill: #fff; stroke: light-dark(#cbb6c9, #cbb6c9); stroke-width: 1; }
+.pos__line { fill: none; stroke: #a892a3; stroke-width: 1.6; }
+.till { display: grid; gap: 12px; }
+.slips { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 14px; }
+.slip { display: grid; gap: 10px; padding: 16px 14px 22px; background: light-dark(#fffaf2, #2c1c2e); border: 1px solid var(--line); border-bottom: 0;
+  mask: conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) 50% 0 / 14px 100%; }
+.slip h4 { margin: 0; font: 600 18px/1.2 var(--display); }
+.slip p { font-size: 14px; color: var(--muted); }
+.slip dl { display: grid; gap: 2px; padding-block: 8px; border-block: 1.5px dashed var(--line); }
+.slip dl div { display: flex; justify-content: space-between; gap: 8px; }
+.slip dd { flex: none; }
+.slip dd, .slip li b { font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.slip ul { display: grid; gap: 8px; }
+.slip li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; font-size: 15px; }
+.slip li i { grid-column: 1 / -1; height: 10px; }
+.slip li s { display: block; height: 100%; border-radius: 0 4px 4px 0; background: var(--state); }
+.slip__own s { background: var(--s1) !important; }
+.slip__loss s { background: var(--bad) !important; }
+.slip__own { font-weight: 600; }
+.store { display: block; width: 56px; flex: none; }
+.store__wall { fill: light-dark(#f6e6cf, #6b5360); }
+.store__glass { fill: light-dark(#a9cfe4, #35506b); }
+.stores { display: grid; }
+.stores li { display: flex; align-items: center; gap: 12px; padding-block: 10px; border-top: 1px solid var(--line); }
+.stores div { flex: 1; }
+.stores p { text-align: right; }
+.teaser { display: flex; align-items: center; gap: 14px; width: 100%; padding: 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--zone); text-align: left; }
+.teaser:hover { border-color: var(--action); }
+.teaser b { font: 600 17px/1.2 var(--display); }
+.teaser small { font-size: 14px; }
+.choice .pos { width: 64px; }
+@media (max-width: 460px) {
+  .choice .pos { width: 52px; margin-left: auto; order: 1; }
+  .choice .pos ~ dl { order: 2; }
+  .slips { gap: 8px; }
+  .slip { padding-inline: 10px; }
+  .slip li, .slip dl { font-size: 14px; }
+}

@@ -8,7 +8,7 @@
 
 import { toMln, type Simulation } from '@uabanksim/core';
 import { createSimulation, type ScenarioId } from '@uabanksim/data';
-import { depositsState, isShaky, networkState, projectsState, regulatorState, rivalDepositRate, rivalInfo, rivalsState, securedPortfolio, securedState, uptime, type RivalId } from '@uabanksim/modules';
+import { acquiringState, depositsState, isShaky, networkState, projectsState, regulatorState, rivalDepositRate, rivalInfo, rivalsState, securedPortfolio, securedState, uptime, type RivalId } from '@uabanksim/modules';
 import { vitals, type VitalId } from './health.ts';
 import { signOf } from './rivals.ts';
 import { decimal, percent, esc, type Tone } from './text.ts';
@@ -47,6 +47,8 @@ export interface Scene {
   readonly cars: number;
   /** Поверхи новобудови, куплені іпотекою банку; 0 — її немає. */
   readonly flats: number;
+  /** Чи приймає кав'ярня картки: лише якщо в неї ваш термінал. */
+  readonly cards: boolean;
   readonly neighbours: readonly Neighbour[];
 }
 
@@ -82,6 +84,7 @@ export function readScene(sim: Simulation): Scene {
     war: year > 2022 || (year === 2022 && (month > 2 || (month === 2 && weekOfMonth === 4))),
     cars: carsParked(sim),
     flats: flatsBuilt(sim),
+    cards: acquiringState(sim).shops > 0,
     neighbours: rivalsState(sim).rivals.map((r) => ({
       id: r.id,
       state: r.yours ? 'yours' : r.closedWeek !== null ? 'closed' : isShaky(r) ? 'shaky' : 'open',
@@ -285,6 +288,18 @@ function newHomes(s: Scene): string {
   return hot('secured', 'Житло, куплене за вашу іпотеку', `${rect('flats', x, top, w, GROUND - top)}${times(s.flats * 4, (i) => rect(!s.blackout && noise(i + 200) > 0.35 ? 'lit' : 'pane', x + 7 + (i % 4) * 17, top + 9 + Math.floor(i / 4) * floor, 11, 12, 1))}${rect('flats-roof', x - 3, top - 4, w + 6, 6, 1)}${rect('flats-sign', x + 5, top - 21, w - 10, 17, 2)}<text class="shop-word" x="${x + w / 2}" y="${top - 9}" text-anchor="middle">ОСЕЛЯ</text>`);
 }
 
+/** Кав'ярня навпроти: до вашого термінала — лише готівка. */
+function cafe(s: Scene): string {
+  const [x, w] = [826, 62];
+  const top = GROUND - 62;
+  const open = !s.blackout || s.powered;
+  return hot('acquiring', s.cards ? 'Кав’ярня з вашим терміналом' : 'Кав’ярня: лише готівка', `${rect('cafe', x, top, w, 66, 2)}${rect(open ? 'lit' : 'pane', x + 6, top + 22, w - 12, 20, 1)}<path class="cafe-awning" d="M${x - 5} ${top + 20}h${w + 10}l-6 -14h-${w - 2}z"/>${times(4, (i) => `<path class="awning-stripe" d="M${x + 3 + i * 17} ${top + 20}h8l-1 -14h-7z"/>`)}
+    ${rect('cafe-sign', x + 4, top - 12, w - 8, 15, 2)}<text class="shop-word" x="${x + w / 2}" y="${top - 1}" text-anchor="middle">КАВА</text>${rect('cafe-counter', x - 3, top + 42, w + 6, 5, 1)}<path class="cafe-cup" d="M${x + 11} ${top + 33}h9l-1.5 9h-6z"/>
+    ${s.cards
+      ? `${rect('pos__body', x + 37, top + 27, 13, 17, 2)}${rect('pos__screen', x + 39.5, top + 29.5, 8, 5, 1)}<path class="cafe-waves" d="M${x + 33} ${top + 30}a6 6 0 0 0 0 9M${x + 29} ${top + 27}a10 10 0 0 0 0 15"/>${rect('cafe-note cafe-note--yes', x + 5, top + 50, w - 10, 12, 1)}<text class="cafe-word" x="${x + w / 2}" y="${top + 58.8}" text-anchor="middle">КАРТКОЮ</text>`
+      : `${rect('cafe-note', x + 5, top + 50, w - 10, 12, 1)}<text class="cafe-word" x="${x + w / 2}" y="${top + 58.8}" text-anchor="middle">ГОТІВКА</text>`}`);
+}
+
 function crane(s: Scene): string {
   if (!s.building) return '';
   const x = 868;
@@ -304,7 +319,7 @@ export function street(s: Scene, className = ''): string {
   const season = seasonOf(s.month);
   const classes = ['street', `street--${s.sky}`, s.blackout ? 'street--dark' : '', className].filter(Boolean).join(' ');
   return `<svg class="${classes}" viewBox="0 0 ${WIDTH} ${HEIGHT}" preserveAspectRatio="xMidYMax slice" aria-hidden="true">${sky(s)}${town(s)}${newHomes(s)}${crane(s)}${rect(`ground ground--${season}`, 0, GROUND, WIDTH, HEIGHT - GROUND)}${rect('road', 0, GROUND + 32, WIDTH, HEIGHT - GROUND - 32)}
-    ${tree(288, 1.1, season)}${tree(894, 1.2, season)}${tree(96, 1, season)}${tree(1116, 1.05, season)}${exchange(s)}${bankHouse(s)}${atm(s)}${regulator(s)}${parked(s)}${crowd(s, CENTER + 92)}${fall(s)}</svg>`;
+    ${tree(288, 1.1, season)}${tree(894, 1.2, season)}${tree(96, 1, season)}${tree(1116, 1.05, season)}${cafe(s)}${exchange(s)}${bankHouse(s)}${atm(s)}${regulator(s)}${parked(s)}${crowd(s, CENTER + 92)}${fall(s)}</svg>`;
 }
 
 const MONTHS = ['Січень', 'Лютий', 'Березень', 'Квітень', 'Травень', 'Червень', 'Липень', 'Серпень', 'Вересень', 'Жовтень', 'Листопад', 'Грудень'];
@@ -321,6 +336,7 @@ export function caption(s: Scene): string {
     ...s.neighbours.filter((n) => n.news).map((n) => `${rivalInfo(n.id).title}: двері зачинено.`),
     ...s.neighbours.filter((n) => n.promo !== null).map((n) => `${rivalInfo(n.id).title} заманює вкладників: ${n.promo}.`),
     s.flats > 0 && s.cars > 0 ? 'За ваші кредити купують авто й квартири.' : s.flats > 0 ? 'Поруч росте будинок, куплений за вашу іпотеку.' : s.cars > 0 ? 'Біля тротуару — авто, куплені за ваші кредити.' : '',
+    s.cards ? 'У кав’ярні навпроти платять карткою через ваш термінал.' : '',
     s.building ? 'За рогом працює кран: щось будується.' : '',
   ].filter(Boolean);
   return `${MONTHS[s.month - 1] ?? ''}: ${weather}, ${queue}. ${rest.join(' ')}`.trim();

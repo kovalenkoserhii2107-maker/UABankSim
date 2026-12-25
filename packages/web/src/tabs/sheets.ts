@@ -45,12 +45,13 @@ import { choiceHtml } from '../levers.ts';
 import { boardTable, head, portrait } from '../portraits.ts';
 import type { Sample, Session } from '../session.ts';
 import { badge, count, decimal, esc, facts, mlnUah, percent, ratioText, uah } from '../text.ts';
+import { acquiringBody, acquiringTeaser } from './acquiring.ts';
 import { equityChart, profitDrivers, volumesChart } from './bank.ts';
 import { areaBar, capitalForm, commandButton, table } from './common.ts';
 import { rivalBody } from './market.ts';
 import { securedBody } from './secured.ts';
 
-export type SheetId = NodeId | 'profit' | 'team' | `vital-${VitalId}` | `rival-${RivalId}`;
+export type SheetId = NodeId | 'acquiring' | 'profit' | 'team' | `vital-${VitalId}` | `rival-${RivalId}`;
 
 interface Sheet {
   readonly title: string;
@@ -69,7 +70,7 @@ const links = (...items: readonly string[]): string => `<div class="links">${ite
 
 const STAGE = { 1: ['good', 'платить'], 2: ['warn', 'ризик'], 3: ['bad', 'дефолт'] } as const;
 
-const SHEETS: Readonly<Record<NodeId | 'profit' | 'team', (session: Session) => Sheet>> = {
+const SHEETS: Readonly<Record<NodeId | 'acquiring' | 'profit' | 'team', (session: Session) => Sheet>> = {
   accounts({ sim }) {
     const d = depositsState(sim);
     const e = clientEconomics(sim);
@@ -114,7 +115,14 @@ const SHEETS: Readonly<Record<NodeId | 'profit' | 'team', (session: Session) => 
         ['Залишки зараз', uah(balance)],
         ['Куди йдуть', mlnUah(targetBusinessBalances(sim))],
         ['Комісії на місяць', uah(scale(balance, businessFeeRate(sim)))],
-      ])}${links(link('Кредити бізнесу', 'sheet', 'corporate'), link('Відділення', 'tab', 'map'))}`,
+      ])}${acquiringTeaser(sim)}${links(link('Кредити бізнесу', 'sheet', 'corporate'), link('Відділення', 'tab', 'map'))}`,
+    };
+  },
+  acquiring({ sim }) {
+    return {
+      title: 'Термінали в магазинах', icon: 'terminal', area: 'corporate',
+      lead: 'Магазин віддає банкові частку кожної оплати карткою. Більшість її йде далі, зате виручка крамниць лежить на ваших рахунках безкоштовно.',
+      body: `${acquiringBody(sim)}${links(link('Рахунки бізнесу', 'sheet', 'firms'), link('Рахунки людей', 'sheet', 'accounts'), link('Власний процесинг', 'tab', 'map'))}`,
     };
   },
   debts({ sim }) {

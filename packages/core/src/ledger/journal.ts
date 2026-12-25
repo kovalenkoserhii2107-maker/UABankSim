@@ -9,6 +9,7 @@
  */
 
 import {
+  CURRENCIES,
   add,
   fromMinor,
   isZero,
@@ -197,9 +198,9 @@ export class Journal {
   balanceIn(code: string, target: Currency, rates: ReadonlyMap<Currency, number>): Money {
     accountDefinition(code);
     let total = 0;
-    for (const [key, value] of this.#balances) {
-      if (!key.startsWith(`${code}/`)) continue;
-      const currency = key.slice(code.length + 1) as Currency;
+    for (const currency of CURRENCIES) {
+      const value = this.#balances.get(accountKey(code, currency));
+      if (value === undefined) continue;
       if (currency === target) {
         total += value;
         continue;

@@ -91,12 +91,13 @@ const TIP_WORD: Readonly<Record<Advice['tone'], string>> = { bad: 'термін�
 const DETAILS: Readonly<Record<string, string>> = {
   liquidity: 'term', 'rate-low': 'term', 'rate-high': 'term', 'usd-high': 'usd', capital: 'capital', fx: 'foreign', prudence: 'vital-attention', stance: 'vital-attention',
   'secured-start': 'secured', 'secured-pause': 'secured', 'secured-resume': 'secured', 'secured-down': 'secured', program: 'secured',
+  'acquiring-start': 'acquiring', 'acquiring-loss': 'acquiring', 'acquiring-pause': 'acquiring', 'acquiring-resume': 'acquiring',
   'cutoff-up': 'retail', 'cutoff-down': 'retail', npl: 'retail', 'bonds-up': 'bonds', 'bonds-down': 'bonds',
 };
 
 function tip(a: Advice): string {
   const look = a.command.type.startsWith('rivals.') ? `rival-${String(a.command.params['id'])}` : DETAILS[a.id];
-  const picture = a.command.type === 'project.start' ? projectIcon(String(a.command.params['id'])) : a.id === 'marketing' || a.id === 'campaign' ? 'megaphone' : a.id === 'audit' || a.id === 'takeover' ? 'handshake' : DETAILS[a.id] === 'secured' ? (a.command.params['product'] === 'car' ? 'car' : 'home') : AREA_ICONS[a.area];
+  const picture = a.command.type === 'project.start' ? projectIcon(String(a.command.params['id'])) : a.id === 'marketing' || a.id === 'campaign' ? 'megaphone' : a.id === 'audit' || a.id === 'takeover' ? 'handshake' : DETAILS[a.id] === 'secured' ? (a.command.params['product'] === 'car' ? 'car' : 'home') : DETAILS[a.id] === 'acquiring' ? 'terminal' : AREA_ICONS[a.area];
   const more = look
     ? `<button type="button" class="button button--quiet" id="more-${a.id}" data-do="sheet" data-value="${look}">Подробиці</button>`
     : '<button type="button" class="button button--quiet" data-do="tab" data-value="map">На карті</button>';
@@ -123,7 +124,7 @@ export function profitDrivers(sim: Simulation, weeks = 4): string {
   const row = (label: string, value: typeof i.netProfit, strong = false) => ({ label, value: toMln(value), text: signed(value), strong });
   const rows = [
     row('Чисті відсотки', i.netInterestIncome),
-    row('Комісії', i.feeIncome),
+    row('Комісії', i.netFeeIncome),
     row('Курс і торгівля', i.tradingResult),
     row('Люди, офіси, ІТ', negate({ ...i.totalOperatingCost, minor: i.totalOperatingCost.minor - i.marketingCost.minor })),
     row('Реклама й залучення', negate(i.marketingCost)),

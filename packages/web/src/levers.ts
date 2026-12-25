@@ -8,9 +8,12 @@
 import { mln, money, scale, subtract, toMln, type Area, type Command, type CommandParams, type Simulation } from '@uabanksim/core';
 import {
   ORIGINATION_COST,
+  RENTS,
   SECURED,
+  TARIFFS,
   RETAIL_LGD,
   accountingState,
+  acquiringState,
   approvalRate,
   awarenessGain,
   cashLoanRate,
@@ -28,14 +31,19 @@ import {
   crisisLoss,
   expectedSecured,
   fittingDown,
+  fittingRent,
+  fittingTariff,
   securedMargin,
   securedPd,
   securedRate,
   securedState,
+  shopFee,
+  shopOffer,
   type SecuredProduct,
 } from '@uabanksim/modules';
 import { asset } from './collateral.ts';
-import { esc, mlnUah, percent, uah } from './text.ts';
+import { terminal } from './terminals.ts';
+import { count, esc, mlnUah, percent, uah } from './text.ts';
 
 export interface Lever {
   readonly id: string;
@@ -78,6 +86,28 @@ function securedEffect(sim: Simulation, id: SecuredProduct, down: number, markup
   }`;
 }
 
+const shopsEffect = (sim: Simulation, markup: number, rent: number): string => {
+  const { fee, shops, monthly, payback } = shopOffer(sim, markup, rent);
+  return `Комісія ${percent(fee, 2)}. Погодиться ≈ ${count(shops)} крамниць, кожна лишає ${count(monthly)} ₴ на місяць. ${payback === null ? 'Термінал не окупиться ніколи.' : `Термінал окупиться за ${Math.ceil(payback)} міс.`}`;
+};
+
+const ACQUIRING_LEVERS: readonly Lever[] = [
+  {
+    id: 'tariff', area: 'corporate', title: 'Комісія з покупки', command: 'acquiring.markup',
+    params: (value) => ({ value }), range: () => [-0.006, 0.01, 0.0005], ends: ['дешевше за інших', 'дорожче'],
+    value: (sim) => acquiringState(sim).markup,
+    format: (v) => (Math.abs(v) < 1e-6 ? 'як у всіх' : `${v > 0 ? '+' : '−'}${percent(Math.abs(v), 2)} до ринку`),
+    effect: (sim, v) => shopsEffect(sim, v, acquiringState(sim).rent),
+  },
+  {
+    id: 'rent', area: 'corporate', title: 'Оренда термінала, у цінах 2021 року', command: 'acquiring.rent',
+    params: (value) => ({ value }), range: () => [0, 500, 10], ends: ['задарма', 'дорого'],
+    value: (sim) => acquiringState(sim).rent,
+    format: (v) => `${Math.round(v)} ₴ на місяць`,
+    effect: (sim, v) => shopsEffect(sim, acquiringState(sim).markup, v),
+  },
+];
+
 const SECURED_LEVERS: readonly Lever[] = (['car', 'home'] as const).flatMap((id): readonly Lever[] => [
   {
     id: `down-${id}`, area: 'retail', title: 'Перший внесок', command: 'secured.down',
@@ -101,6 +131,7 @@ const SECURED_LEVERS: readonly Lever[] = (['car', 'home'] as const).flatMap((id)
 
 export const LEVERS: readonly Lever[] = [
   ...SECURED_LEVERS,
+  ...ACQUIRING_LEVERS,
   {
     id: 'rate-uah', area: 'retail', title: 'Ставка за вкладами у гривні', command: 'deposits.rate',
     params: (rate) => ({ currency: 'UAH', rate }),
@@ -272,9 +303,35 @@ function downChoices(id: SecuredProduct, options: readonly (readonly [label: str
   };
 }
 
+function shopFacts(sim: Simulation, markup: number, rent: number): Choice['facts'] {
+  const { shops, monthly, balance } = shopOffer(sim, markup, rent);
+  const total = (shops * monthly) / 1e6;
+  return [['Крамниць', count(shops)], ['За місяць', `${total < 0 ? '−' : '+'}${mlnUah(Math.abs(total))}`], ['На рахунках', mlnUah((shops * balance) / 1e6)]];
+}
+
 const CHOICES: Readonly<Record<string, ChoiceSet>> = {
   'down-car': downChoices('car', [['Десяту частину', 0.1], ['Чверть', SECURED.car.down], ['Майже половину', 0.45]]),
   'down-home': downChoices('home', [['Десяту частину', 0.1], ['Третину', SECURED.home.down], ['Половину', 0.5]]),
+  tariff: {
+    question: 'Скільки брати з кожної покупки?', near: 0.0004,
+    list: (sim) =>
+      (['Дешевше за інших', 'Як у всіх', 'Дорожче'] as const).map((label, i) => {
+        const value = TARIFFS[i] ?? 0;
+        return { label, value, picture: terminal(percent(shopFee(sim, value), 2)), command: { type: 'acquiring.markup', params: { value } }, facts: shopFacts(sim, value, acquiringState(sim).rent) };
+      }),
+    current: (sim) => acquiringState(sim).markup,
+    advised: fittingTariff,
+  },
+  rent: {
+    question: 'Скільки брати за термінал?', near: 6,
+    list: (sim) =>
+      (['Задарма', 'Як у всіх', 'Удвічі дорожче'] as const).map((label, i) => {
+        const value = RENTS[i] ?? 0;
+        return { label, value, picture: terminal(`${count(value * sim.macro.marketSize)} ₴`), command: { type: 'acquiring.rent', params: { value } }, facts: shopFacts(sim, acquiringState(sim).markup, value) };
+      }),
+    current: (sim) => acquiringState(sim).rent,
+    advised: fittingRent,
+  },
   'rate-uah': {
     question: 'Скільки платити за вклади в гривні?', near: 0.001,
     list: depositChoices('UAH', [['Ощадно', 0.88], ['Як у всіх', 1], ['Щедро', 1.15]]),

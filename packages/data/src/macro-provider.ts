@@ -82,6 +82,8 @@ export class HistoricalMacroProvider implements MacroProvider {
       stress,
       blackout: pointAt(series.BLACKOUT, now),
       marketSize: pointAt(series.MARKET_SIZE, now),
+      interchange: percent(series.INTERCHANGE),
+      cashless: pointAt(series.CASHLESS, now),
       forbearance: now >= parse(series.FORBEARANCE.from) && now < parse(series.FORBEARANCE.to),
     };
   }
@@ -116,6 +118,8 @@ export class SteadyMacroProvider implements MacroProvider {
       stress: 0.1,
       blackout: 0,
       marketSize: 1,
+      interchange: 0.012,
+      cashless: 1,
       forbearance: false,
       ...overrides,
     };

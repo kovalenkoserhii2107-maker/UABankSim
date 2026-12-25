@@ -34,6 +34,7 @@ import {
   type SimModule,
   type SimView,
 } from '@uabanksim/core';
+import { merchantBalances } from './acquiring.ts';
 import { businessPoints } from './network.ts';
 import { complianceProfile } from './regulator.ts';
 import { boldest } from './rivals.ts';
@@ -134,7 +135,7 @@ export function targetBusinessBalances(view: Pick<SimView, 'state' | 'macro'>): 
   const trust = clamp(state.reputation / 0.6, 0.1, 1.4);
   const base = businessPoints(view) * 32 * macro.marketSize * trust * (1 - macro.stress * 0.35);
   const borrowers = corporateState(view).loans.filter((l) => l.stage === 1).map((l) => toMln(inUah(view, l.granted)) * 0.12);
-  return base * complianceProfile(view).inflow + borrowers.reduce((a, b) => a + b, 0);
+  return base * complianceProfile(view).inflow + borrowers.reduce((a, b) => a + b, 0) + merchantBalances(view);
 }
 
 /** Комісія за обслуговування бізнесу, частка залишків на місяць. */

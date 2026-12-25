@@ -18,17 +18,20 @@ import {
   type Simulation,
 } from '@uabanksim/core';
 import { accountingState } from './accounting.ts';
+import { USUAL_RENT, acquiringState, launchAcquiringCost, shopOffer } from './acquiring.ts';
 import { injectionLimit } from './board.ts';
 import { depositsState, marketDepositRate } from './deposits.ts';
 import {
   closingTrade,
   fittingBondShare,
   fittingCutoff,
+  canGrowAcquiring,
   fittingDown,
   isHealthy,
   nextProject,
   nextSecured,
   nextSite,
+  readyForAcquiring,
   roundTrade,
   shouldPauseSecured,
 } from './judgement.ts';
@@ -171,6 +174,19 @@ export function advise(sim: Simulation): readonly Advice[] {
       offer('program', 'retail', 'good', `«${state.title}» шукає банки`, `Банк отримує ${describePercent(programRate(sim))}, і доплата росте разом зі ставками за вкладами.`,
         'Приєднатись до програми', 'secured.program', { on: true });
     }
+  }
+  const acquiring = acquiringState(sim);
+  if (sim.ticks >= 4 && readyForAcquiring(sim)) {
+    const { shops, monthly } = shopOffer(sim, 0, USUAL_RENT);
+    offer('acquiring-start', 'corporate', 'good', 'Термінали в магазинах', `Близько ${shops.toLocaleString('uk-UA')} крамниць готові приймати картки через вас. Кожна лишатиме ${Math.round(monthly)} ₴ за місяць, а виручку триматиме на вашому рахунку.`,
+      `Почати за ${describeMoney(launchAcquiringCost(sim))}`, 'acquiring.launch', {});
+  } else if (acquiring.growing && !canGrowAcquiring(sim)) {
+    const { payback } = shopOffer(sim, acquiring.markup, acquiring.rent);
+    if (payback === null || payback >= 36) {
+      offer('acquiring-loss', 'corporate', 'warn', 'Термінали не окупаються', 'За такою ціною кожна покупка коштує вам майже стільки, скільки платить магазин.', 'Повернути звичайну оренду', 'acquiring.rent', { value: USUAL_RENT });
+    } else offer('acquiring-pause', 'corporate', 'warn', 'Нові термінали зачекають', 'Гроші й капітал зараз потрібніші в іншому місці. Ті, що вже стоять, працюють далі.', 'Не купувати нових', 'acquiring.grow', { on: false });
+  } else if (acquiring.launched && !acquiring.growing && isHealthy(sim) && canGrowAcquiring(sim)) {
+    offer('acquiring-resume', 'corporate', 'good', 'Магазини чекають на термінали', 'Скрута минула, можна ставити нові.', 'Ставити далі', 'acquiring.grow', { on: true });
   }
   const share = fittingBondShare(sim);
   const { bondShare } = sim.state.slice<{ readonly bondShare: number }>('treasury');

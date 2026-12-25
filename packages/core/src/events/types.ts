@@ -68,6 +68,10 @@ export interface MacroState {
   readonly blackout: number;
   /** Номінальний розмір ринку відносно 2021 року. */
   readonly marketSize: number;
+  /** Частка кожної покупки, яку банк магазину віддає банкові покупця. */
+  readonly interchange: number;
+  /** Звичка платити карткою в магазині відносно 2021 року. */
+  readonly cashless: number;
   /** НБУ тимчасово не карає за порушення нормативів (воєнний стан). */
   readonly forbearance: boolean;
 }

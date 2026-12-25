@@ -129,3 +129,14 @@
 .flats { fill: light-dark(#f7f1ea, #7a6a86); }
 .flats-roof { fill: #8d3f80; }
 .flats-sign { fill: #6d2262; }
+
+/* Кав'ярня навпроти */
+.cafe { fill: light-dark(#f6e6cf, #6b5360); }
+.cafe-awning { fill: #3e8a6b; }
+.cafe-sign { fill: #235a43; }
+.cafe-counter { fill: #7a5a4c; }
+.cafe-cup { fill: #fff; }
+.cafe-note { fill: #fff; }
+.cafe-note--yes { fill: #bfe9d0; }
+.cafe-word { fill: #26122a; font-size: 9.5px; }
+.cafe-waves { fill: none; stroke: #235a43; stroke-width: 1.8; stroke-linecap: round; }

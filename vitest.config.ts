@@ -11,5 +11,5 @@ export default defineConfig({
       '@uabanksim/modules': source('modules'),
     },
   },
-  test: { include: ['tests/**/*.test.ts'], testTimeout: 30_000 },
+  test: { include: ['tests/**/*.test.ts'], setupFiles: ['tests/setup.ts'], testTimeout: 30_000 },
 });

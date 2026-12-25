@@ -20,6 +20,7 @@ import {
 } from '@uabanksim/core';
 import {
   createAccounting,
+  createAcquiring,
   createBoard,
   createCareer,
   createCorporate,
@@ -270,6 +271,7 @@ export function buildModules(scenario: ScenarioDefinition): SimModule[] {
     createLending(scenario.lending),
     createSecured(),
     createCorporate(),
+    createAcquiring(),
     createTreasury({ buffer: scenario.treasuryBuffer }),
     createAccounting({ openingAllowance: scenario.opening.allowanceShare ?? 1 }),
     createBoard(scenario.board),
@@ -312,7 +314,7 @@ export function createSimulation(id: ScenarioId, options: GameOptions = {}): Sim
  * Версія ігрової моделі. Збереження — це список рішень, і відтворити його можна
  * лише тими самими правилами: змінили економіку — підніміть номер.
  */
-export const MODEL_VERSION = 5;
+export const MODEL_VERSION = 6;
 
 export interface SavedGame {
   readonly version: number;

@@ -27,6 +27,7 @@ const LOOKS = {
   inspector: { skin: '#f0c6a6', hair: '#6d6470', cut: 'bald', coat: '#26324a', back: '#cfd6e4', extra: 'glasses', collar: 'tie' },
   insider: { skin: '#e7b48e', hair: '#2f2422', cut: 'short', coat: '#14101a', back: '#b7a8a0', extra: 'shades', collar: 'tie' },
   fund: { skin: '#f7d8bf', hair: '#8a5a2c', cut: 'bun', coat: '#75603a', back: '#ecdcb6', extra: 'earrings', collar: 'open' },
+  merchant: { skin: '#f0c6a6', hair: '#8a3a22', cut: 'bun', coat: '#a8452f', back: '#f6dfb4', extra: 'earrings', collar: 'open' },
   member1: { skin: '#f7d8bf', hair: '#d9d2d9', cut: 'bob', coat: '#6d2262', back: '#e9d3e5', extra: 'glasses', collar: 'open' },
   member2: { skin: '#e7b48e', hair: '#3a2722', cut: 'bald', coat: '#33303f', back: '#d9dfeb', extra: 'beard', collar: 'tie' },
   member3: { skin: '#f3c9a8', hair: '#7a3f22', cut: 'long', coat: '#2f6f9f', back: '#cfe6f2', extra: 'earrings', collar: 'open' },
@@ -77,6 +78,7 @@ export function portrait(who: Person, mood: Tone = 'plain', className = ''): str
 
 const SENDERS: Readonly<Record<string, Person>> = {
   smear: 'press', cyber: 'guard', fraud: 'calls', sponsorship: 'press', poaching: 'network', 'rival-collapse': 'fund', 'rival-promo': 'press', takeover: 'inspector', merger: 'guard', 'housing-program': 'member4', refinance: 'press', invasion: 'guard',
+  'chain-tender': 'merchant', 'chain-renewal': 'merchant', miscoding: 'risk', chargeback: 'calls',
   inspection: 'inspector', promotion: 'board', restructuring: 'risk', 'credit-committee': 'corporate', 'directed-loan': 'insider', payroll: 'corporate', dividends: 'board',
 };
 export const sender = (kind: string): Person => SENDERS[kind] ?? 'board';

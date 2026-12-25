@@ -21,9 +21,10 @@ import {
   type SimModule,
   type Simulation,
 } from '@uabanksim/core';
+import { acquiringState } from './acquiring.ts';
 import { boardState, injectionLimit } from './board.ts';
 import { depositsState } from './deposits.ts';
-import { affordableProjects, closingTrade, fittingBondShare, fittingCutoff, fittingDown, isHealthy, nextSecured, nextSite, roundTrade, shouldPauseSecured } from './judgement.ts';
+import { affordableProjects, canGrowAcquiring, closingTrade, fittingBondShare, fittingCutoff, fittingDown, isHealthy, nextSecured, nextSite, readyForAcquiring, roundTrade, shouldPauseSecured } from './judgement.ts';
 import { lendingState } from './lending.ts';
 import { branchCount, networkState } from './network.ts';
 import { SECURED_PRODUCTS, securedState } from './secured.ts';
@@ -39,13 +40,14 @@ export function delegateEverything(sim: Pick<Simulation, 'state' | 'dispatch'>):
 export function createDeputies(): SimModule {
   return {
     id: 'deputies',
-    dependsOn: ['deposits', 'lending', 'secured', 'corporate', 'treasury', 'network', 'regulator', 'board'],
+    dependsOn: ['deposits', 'lending', 'secured', 'corporate', 'acquiring', 'treasury', 'network', 'regulator', 'board'],
     setup(ctx: SimContext) {
       let baseMarketing: number | null = null;
       const act = (type: string, params: Command['params'] = {}): boolean => ctx.dispatch({ type, params }).ok;
 
       ctx.bus.on(CoreEvents.weekBegin, () => {
         if (ctx.state.isDeputised('retail')) runRetail(ctx, act);
+        if (ctx.state.isDeputised('corporate')) runCorporate(ctx, act);
         if (ctx.state.isDeputised('treasury')) runTreasury(ctx, act);
         if (ctx.state.isDeputised('network')) {
           baseMarketing ??= toMln(networkState(ctx).marketing);
@@ -93,6 +95,14 @@ function runRetail(ctx: SimContext, act: Act): void {
   }
   const next = ctx.calendar.isMonthStart(ctx.week) && ctx.week >= 8 ? nextSecured(ctx) : undefined;
   if (next) act('secured.open', { product: next, on: true });
+}
+
+function runCorporate(ctx: SimContext, act: Act): void {
+  const { launched, growing } = acquiringState(ctx);
+  if (launched) {
+    const grow = canGrowAcquiring(ctx);
+    if (grow !== growing) act('acquiring.grow', { on: grow });
+  } else if (ctx.week >= 8 && ctx.calendar.isMonthStart(ctx.week) && readyForAcquiring(ctx)) act('acquiring.launch');
 }
 
 function runTreasury(ctx: SimContext, act: Act): void {

@@ -66,6 +66,9 @@ export interface IncomeStatement {
   readonly interestExpense: Money;
   readonly netInterestIncome: Money;
   readonly feeIncome: Money;
+  /** Комісії, віддані іншим банкам і платіжним системам. */
+  readonly feeExpense: Money;
+  readonly netFeeIncome: Money;
   readonly tradingResult: Money;
   readonly operatingIncome: Money;
   readonly staffCost: Money;
@@ -95,7 +98,8 @@ export function flowsBetween(from: PnlFlows, to: PnlFlows): PnlFlows {
 export function buildIncomeStatement(flows: PnlFlows, weeks: number): IncomeStatement {
   const at = (line: string): Money => fromMinor(flows.get(line) ?? 0, 'UAH');
   const netInterestIncome = subtract(at('interestIncome'), at('interestExpense'));
-  const operatingIncome = sum([netInterestIncome, at('feeIncome'), at('tradingResult')]);
+  const netFeeIncome = subtract(at('feeIncome'), at('feeExpense'));
+  const operatingIncome = sum([netInterestIncome, netFeeIncome, at('tradingResult')]);
   const totalOperatingCost = sum(
     ['staffCost', 'occupancyCost', 'itCost', 'marketingCost', 'cashLogisticsCost', 'depreciation'].map(at),
   );
@@ -110,6 +114,8 @@ export function buildIncomeStatement(flows: PnlFlows, weeks: number): IncomeStat
     interestExpense: at('interestExpense'),
     netInterestIncome,
     feeIncome: at('feeIncome'),
+    feeExpense: at('feeExpense'),
+    netFeeIncome,
     tradingResult: at('tradingResult'),
     operatingIncome,
     staffCost: at('staffCost'),

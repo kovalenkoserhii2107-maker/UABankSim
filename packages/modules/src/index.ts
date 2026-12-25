@@ -1,6 +1,7 @@
 /** Бізнес-модулі UABankSim. */
 
 export * from './accounting.ts';
+export * from './acquiring.ts';
 export * from './advisor.ts';
 export * from './board.ts';
 export * from './career.ts';

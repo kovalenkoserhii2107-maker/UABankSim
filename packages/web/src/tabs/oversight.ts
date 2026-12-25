@@ -122,6 +122,7 @@ export function reports(session: Session, period: string): string {
     ['Процентні витрати', cost(i.interestExpense)],
     ['<b>Чистий процентний дохід</b>', `<b>${plain(i.netInterestIncome)}</b>`],
     ['Комісійний дохід', plain(i.feeIncome)],
+    ['Комісійні витрати', cost(i.feeExpense)],
     ['Результат від валюти й торгівлі', plain(i.tradingResult)],
     ['<b>Операційний дохід</b>', `<b>${plain(i.operatingIncome)}</b>`],
     ['Персонал', cost(i.staffCost)],

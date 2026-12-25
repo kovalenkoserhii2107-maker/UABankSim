@@ -5,6 +5,8 @@
  */
 
 import { toMln, type SimView } from '@uabanksim/core';
+import { USUAL_RENT, acquiringState, launchAcquiringCost, shopOffer, terminalPrice } from './acquiring.ts';
+import { businessFeeRate } from './corporate.ts';
 import { depositsState } from './deposits.ts';
 import { REGIONS, networkState, type BranchType, type RegionId } from './network.ts';
 import { PROJECTS, projectsState, type ProjectDefinition } from './projects.ts';
@@ -52,6 +54,34 @@ export function nextSecured(view: SimView): SecuredProduct | undefined {
   const { offers } = securedState(view);
   const id = SECURED_PRODUCTS.find((p) => !offers[p].launched);
   return id && isHealthy(view) && launchCost(view, id).minor <= spendable(view).minor * 0.12 ? id : undefined;
+}
+
+/** Чи варто починати еквайринг: магазинів досить, і термінал окупається швидше, ніж за два роки. */
+export function readyForAcquiring(view: SimView): boolean {
+  if (acquiringState(view).launched || !isHealthy(view)) return false;
+  const { shops, payback } = shopOffer(view, 0, USUAL_RENT);
+  return shops >= 500 && payback !== null && payback < 24 && launchAcquiringCost(view).minor <= spendable(view).minor * 0.1;
+}
+
+/** Умови для крамниць, із яких обирають: надбавка до комісії та оренда термінала. */
+export const TARIFFS = [-0.003, 0, 0.004] as const;
+export const RENTS = [0, USUAL_RENT, USUAL_RENT * 2] as const;
+
+/** Що дають усі крамниці за місяць: оплати, гроші на рахунках і плата за самі рахунки, мінус знос терміналів. */
+function shopsWorth(view: SimView, markup: number, rent: number): number {
+  const { shops, monthly, balance } = shopOffer(view, markup, rent);
+  return shops * (monthly + balance * (view.macro.depositRate / 12 + businessFeeRate(view)) - terminalPrice(view) / 84);
+}
+const best = (options: readonly number[], worth: (value: number) => number): number => options.reduce((a, b) => (worth(b) > worth(a) ? b : a));
+export const fittingTariff = (view: SimView): number => best(TARIFFS, (v) => shopsWorth(view, v, acquiringState(view).rent));
+export const fittingRent = (view: SimView): number => best(RENTS, (v) => shopsWorth(view, acquiringState(view).markup, v));
+
+/** Термінали — гроші, яких не повернеш за тиждень: у скруті нових не купуємо. */
+export function canGrowAcquiring(view: SimView): boolean {
+  const { h2, lcr } = view.ratios();
+  const { markup, rent } = acquiringState(view);
+  const { payback } = shopOffer(view, markup, rent);
+  return h2 > 0.12 && lcr > 1.15 && payback !== null && payback < 36;
 }
 
 /** Проєкти, що не з'їдять більше восьмої частини вільних коштів, за порядком користі. */

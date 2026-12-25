@@ -315,6 +315,54 @@ async function pledge(options, prefix) {
   }
 }
 
+/** Банк із терміналами, куди от-от напише мережа магазинів. */
+function beforeTender() {
+  const sim = createSimulation('crisis-2022', { seed: 7 });
+  const act = (type, params) => sim.dispatch({ type, params }).ok;
+  for (const area of ['retail', 'treasury', 'network', 'risk', 'board']) act('area.delegate', { area, on: true });
+  act('acquiring.launch', {});
+  while (!sim.openCases.some((c) => c.kind === 'chain-tender') || sim.ticks < 30) {
+    for (const c of [...sim.openCases]) if (c.area === 'corporate') act('case.resolve', { id: c.id, option: c.advice?.option ?? c.fallback });
+    sim.tick();
+  }
+  return saveGame('crisis-2022', 7, sim);
+}
+
+/** Еквайринг: кав'ярня без термінала, запуск, тариф, лист від мережі, договори. */
+async function tills(options, prefix) {
+  const tab = await open(options);
+  const shot = async (name) => {
+    await tab.waitForTimeout(260);
+    assert.ok((await tab.$eval('.sheet__body', (e) => e.scrollWidth - e.clientWidth)) <= 0, `${name}: панель їздить убік`);
+    await tab.screenshot({ path: `${shots}/${prefix}${name}.png` });
+  };
+  await begin(tab, 'sandbox');
+  assert.match(await tab.textContent('.street--main'), /ГОТІВКА/);
+  await tab.locator('.street--main [data-value="acquiring"]').first().click();
+  assert.equal(await tab.locator('.slip').count(), 2);
+  await shot('tills-new');
+  await tab.click('[data-command="acquiring.launch"]');
+  await tab.click('#choice-tariff-2');
+  assert.equal(await tab.getAttribute('#choice-tariff-2', 'aria-pressed'), 'true');
+  await closeSheet(tab);
+  await live(tab, 2);
+  assert.match(await tab.textContent('.outside figcaption'), /карткою через ваш термінал/);
+
+  await tab.evaluate((game) => window.localStorage.setItem('uabanksim.v2', JSON.stringify(game)), beforeTender());
+  await tab.reload();
+  await tab.click('[data-do="resume"]');
+  const letter = tab.locator('.case', { hasText: 'потрібен банк для кас' });
+  await letter.scrollIntoViewIfNeeded();
+  await tab.screenshot({ path: `${shots}/${prefix}tender-case.png`, fullPage: true });
+  await letter.locator('.option').first().click();
+  await openSheet(tab, 'node-firms');
+  await tab.click('#open-acquiring');
+  assert.ok((await tab.locator('.stores li').count()) > 0, 'мереж із договором не видно');
+  await shot('tills');
+  await tab.locator('.stores').evaluate((e) => e.scrollIntoView({ block: 'end' }));
+  await shot('tills-chains');
+}
+
 /** Гра до кінця: бездіяльного гравця чекає підсумок, а не порожній екран. */
 async function finale() {
   // Без анімації хід «До події» миттєвий: заразом перевіряємо й цей режим.
@@ -334,6 +382,8 @@ async function finale() {
 const [played, ending] = await Promise.all([desktop(), finale(), phone(390, 'dark', 'crisis-2022', 'phone-'), phone(360, 'light', 'career', 'small-'),
   pledge({ viewport: { width: 1360, height: 900 }, colorScheme: 'light' }, ''),
   pledge({ viewport: { width: 390, height: 780 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, colorScheme: 'dark' }, 'phone-'),
+  tills({ viewport: { width: 390, height: 780 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, colorScheme: 'light' }, 'phone-'),
+  tills({ viewport: { width: 1360, height: 900 }, colorScheme: 'light' }, ''),
   deal({ viewport: { width: 1360, height: 900 }, colorScheme: 'light' }, ''),
   deal({ viewport: { width: 390, height: 780 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, colorScheme: 'dark' }, 'phone-')]);
 await browser.close();
