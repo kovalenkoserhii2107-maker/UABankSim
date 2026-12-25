@@ -35,6 +35,7 @@ import {
   payCost,
   spendable,
   type BranchesGainedEvent,
+  type BankAcquiredEvent,
   type BranchesLostEvent,
   type ClientsGainedEvent,
   type ConfidenceEvent,
@@ -124,12 +125,14 @@ export interface Rival {
   readonly luck: number;
   /** Охоплення відносно старту: росте в тих, хто росте. */
   reach: number;
-  readonly branches: Record<RegionId, number>;
+  branches: Record<RegionId, number>;
   /** Тижнів до кінця акції. */
   promo: number;
   /** Тижнів, протягом яких пам'ятає ваш випад. */
   grudge: number;
   closedWeek: number | null;
+  /** Його купили ви. */
+  yours: boolean;
 }
 
 export interface RivalsState {
@@ -280,6 +283,7 @@ export function createRivals(): SimModule {
           promo: 0,
           grudge: 0,
           closedWeek: null,
+          yours: false,
         })),
         rest: 1 - present.reduce((total, d) => total + d.weight, 0),
         base: { deposits: 1, loans: 1, clients: 1, regions: noBranches() },
@@ -322,6 +326,17 @@ export function createRivals(): SimModule {
         });
         celebrate(ctx, state);
       }, { priority: PRIORITY.market + 10 });
+
+      ctx.bus.on<BankAcquiredEvent>(BankEvents.bankAcquired, ({ id }) => {
+        const rival = target(id);
+        if (!rival) return;
+        rival.closedWeek = ctx.week;
+        rival.yours = true;
+        rival.promo = 0;
+        // Нових клієнтів він більше не шукає: більшість із них розберуть усі потроху.
+        state.rest += rivalInfo(rival.id).weight * 0.7;
+        rival.branches = noBranches();
+      });
 
       ctx.bus.on<BranchesLostEvent>(BankEvents.branchesLost, ({ region, share }) => {
         for (const rival of state.rivals) {

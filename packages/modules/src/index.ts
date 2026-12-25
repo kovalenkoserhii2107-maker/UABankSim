@@ -16,4 +16,5 @@ export * from './regulator.ts';
 export * from './rivals.ts';
 export * from './shared.ts';
 export * from './shocks.ts';
+export * from './takeover.ts';
 export * from './treasury.ts';

@@ -9,6 +9,7 @@ import {
   depositsState,
   householdFunds,
   lendingState,
+  isShaky,
   livingRivals,
   marketRank,
   offerRatio,
@@ -26,6 +27,7 @@ import { boss, closedText, condition, logo, shortOf, signOf, speech, type BankId
 import type { Session } from '../session.ts';
 import { badge, count, esc, percent, plural, uah } from '../text.ts';
 import { commandButton, section, table } from './common.ts';
+import { dealBody, takeoverBlock } from './takeover.ts';
 
 const QUARTER = 12;
 const times = (n: number, draw: (i: number) => string): string => Array.from({ length: n }, (_, i) => draw(i)).join('');
@@ -63,7 +65,7 @@ function standings({ sim, history }: Session): readonly Standing[] {
   };
   const { rivals } = rivalsState(sim);
   const open = [row('own', householdFunds(sim), 'open'), ...livingRivals(sim).map((r) => row(r.id, r.deposits, condition(r).tone === 'bad' ? 'shaky' : 'open'))];
-  const closed = rivals.filter((r) => r.closedWeek !== null).map((r): Standing => ({ id: r.id, funds: 0, change: null, state: 'closed' }));
+  const closed = rivals.filter((r) => r.closedWeek !== null && !r.yours).map((r): Standing => ({ id: r.id, funds: 0, change: null, state: 'closed' }));
   return [...open.sort((a, b) => b.funds - a.funds), ...closed];
 }
 
@@ -98,7 +100,7 @@ function prices(sim: Simulation, title: string, note: string, of: (r: Rival) => 
 function neighbour(sim: Simulation, r: Rival): string {
   const { word, tone } = condition(r);
   const d = rivalInfo(r.id);
-  return `<li><button type="button" class="rival${r.closedWeek === null ? '' : ' rival--closed'}" id="rival-${r.id}" data-do="sheet" data-value="rival-${r.id}"><span class="rival__who">${boss(r)}${logo(r.id)}</span><span class="rival__name"><b>${esc(d.title)}</b><small>${esc(r.closedWeek === null ? d.kind : closedText(sim, r))}</small></span>${badge(tone, r.promo > 0 ? `${word}, акція` : word)}<q>${esc(speech(r))}</q></button></li>`;
+  return `<li><button type="button" class="rival${r.closedWeek === null || r.yours ? '' : ' rival--closed'}" id="rival-${r.id}" data-do="sheet" data-value="rival-${r.id}"><span class="rival__who">${boss(r)}${logo(r.id)}</span><span class="rival__name"><b>${esc(d.title)}</b><small>${esc(r.closedWeek === null ? d.kind : closedText(sim, r))}</small></span>${badge(tone, r.promo > 0 ? `${word}, акція` : r.closedWeek === null && isShaky(r) && r.id !== 'kasa' ? `${word}, продається` : word)}<q>${esc(speech(r))}</q></button></li>`;
 }
 
 function chase(session: Session): string {
@@ -117,7 +119,7 @@ function chase(session: Session): string {
 }
 
 function moves(sim: Simulation): string {
-  const news = sim.logs.filter((l) => l.source === 'rivals').slice(-7).reverse();
+  const news = sim.logs.filter((l) => l.source === 'rivals' || l.source === 'takeover').slice(-7).reverse();
   if (news.length === 0) return `<p class="calm">${icon('clock')}<span>Поки тихо. Сусіди придивляються до вас.</span></p>`;
   return `<ol class="feed">${news.map((l) => `<li class="feed__item${l.severity === 'success' ? ' feed__item--good' : l.severity === 'warning' ? ' feed__item--warn' : ''}">${icon(l.severity === 'success' ? 'star' : 'flag')}<div><time>${esc(sim.calendar.format(l.week))}</time>${esc(l.message)}</div></li>`).join('')}</ol>`;
 }
@@ -141,6 +143,7 @@ export function rivalBody(session: Session, r: Rival): string {
   const { word, tone } = condition(r);
   const d = rivalInfo(r.id);
   const face = `<div class="talk">${boss(r)}<q>${esc(speech(r))}</q></div>`;
+  if (r.yours) return `${face}${dealBody(sim, r)}`;
   if (r.closedWeek !== null) return `${face}<p>${esc(d.title)}: ${esc(closedText(sim, r))}. Його клієнтів розібрали інші банки, а в областях, де він працював, стало вільніше.</p>`;
 
   const plan = campaignPlan(sim, r);
@@ -167,5 +170,5 @@ export function rivalBody(session: Session, r: Rival): string {
     fromZero: true, format: (v) => v.toLocaleString('uk-UA', { maximumFractionDigits: v < 10 ? 1 : 0 }), label: (i) => sim.calendar.formatShort(history[i]?.week ?? 0),
   });
   const wave = r.promo > 0 ? `<p class="notice">Акція: ${percent(offerRatio(r) - 1, 0)} понад ринок, ще ${plural(r.promo, 'тиждень', 'тижні', 'тижнів')}.</p>` : '';
-  return `${face}<p>Стан: ${badge(tone, word)}</p>${wave}${hunt}${table(['', d.short, 'Ви'], rows.map((row) => row.map(esc)), 'versus')}${places}${picture}`;
+  return `${face}<p>Стан: ${badge(tone, word)}</p>${wave}${takeoverBlock(sim, r)}<h3>Переманити клієнтів</h3>${hunt}${table(['', d.short, 'Ви'], rows.map((row) => row.map(esc)), 'versus')}${places}${picture}`;
 }

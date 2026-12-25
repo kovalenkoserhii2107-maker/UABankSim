@@ -80,7 +80,7 @@ function intro(): string {
   const resume = saved
     ? `<div class="resume"><p><b>${esc(SCENARIOS[saved.scenario].title)}</b>, прожито ${weeksText(saved.ticks)}</p><button type="button" class="button button--light" data-do="resume">Продовжити</button></div>`
     : screen.outdated
-      ? '<p class="resume__old">Попередню гру відкрити не можна: на ринку з’явились конкуренти, і правила змінились. Почніть нову.</p>'
+      ? '<p class="resume__old">Попередню гру відкрити не можна: гра оновилась, і правила змінились. Почніть нову.</p>'
       : '';
   const cards = listScenarios()
     .map(
@@ -110,11 +110,11 @@ const mode = (calm: boolean, title: string, note: string): string =>
 // --- Гра ---------------------------------------------------------------------------
 
 function game(session: Session): string {
-  const { sim, history } = session;
+  const { sim } = session;
   const open = playerCases(sim);
   const burning = open.filter((c) => c.expiresWeek <= sim.ticks);
-  const month = history[Math.max(0, history.length - 5)];
-  const change = toMln(sim.equity()) - (month?.equity ?? 0);
+  // Заробіток, а не зміна капіталу: внесок акціонерів чи купівля банку — не прибуток.
+  const change = toMln(sim.incomeOver(4).netProfit);
   const off = sim.state.isAlive ? '' : ' disabled';
   const steps =
     screen.running === null
@@ -125,7 +125,7 @@ function game(session: Session): string {
     .join('');
   const behind = screen.sheet ? ' inert' : '';
   return `<header class="top"${behind}><div class="top__row"><div class="top__bank"><b>${esc(sim.state.bankName)}</b><time>${esc(sim.calendar.format(sim.ticks))}</time></div>
-      <dl class="top__key"><div><dt>Капітал</dt><dd>${esc(uah(sim.equity()))}</dd></div><div><dt>За місяць</dt><dd>${Math.abs(change) < 0.05 ? '' : change < 0 ? '−' : '+'}${Math.abs(change).toLocaleString('uk-UA', { maximumFractionDigits: Math.abs(change) < 100 ? 1 : 0 })} млн</dd></div><div><dt>Вільні гроші</dt><dd>${esc(uah(spendable(sim)))}</dd></div></dl>
+      <dl class="top__key"><div><dt>Капітал</dt><dd>${esc(uah(sim.equity()))}</dd></div><div><dt>Прибуток за місяць</dt><dd>${Math.abs(change) < 0.05 ? '' : change < 0 ? '−' : '+'}${Math.abs(change).toLocaleString('uk-UA', { maximumFractionDigits: Math.abs(change) < 100 ? 1 : 0 })} млн</dd></div><div><dt>Вільні гроші</dt><dd>${esc(uah(spendable(sim)))}</dd></div></dl>
       <button type="button" class="button button--quiet top__exit" data-do="restart">Вийти</button></div>
       <div class="top__row top__row--nav"><nav class="tabs" role="tablist" aria-label="Розділи">${nav}</nav><div class="steps" role="group" aria-label="Прожити час">${steps}</div></div></header>
     <div class="status" role="status" aria-live="polite">${screen.message ? esc(screen.message) : burning.length > 0 ? `Цього тижня спливає строк: ${esc(burning.map((c) => c.title).join('; '))}` : ''}</div>

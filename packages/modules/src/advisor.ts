@@ -35,6 +35,7 @@ import { definitionOf, hasProject, projectCost } from './projects.ts';
 import { regulatorState } from './regulator.ts';
 import { campaignPlan, isShaky, livingRivals, rivalInfo } from './rivals.ts';
 import { usdPosition } from './treasury.ts';
+import { saleRefusal, takeoverPlan, takeoverRefusal, takeoverState, worthBuying } from './takeover.ts';
 
 export type AdviceTone = 'bad' | 'warn' | 'good';
 
@@ -158,8 +159,20 @@ export function advise(sim: Simulation): readonly Advice[] {
       offer('branch', 'network', 'good', `${region}: вас там мало`, 'Банк заробляє, а в цій області людям до вас далеко.',
         `Відкрити ${branchType(site.type)?.title.toLowerCase() ?? ''}`, 'network.open', site);
     }
+    const prey = livingRivals(sim).find((r) => saleRefusal(sim, r) === null && worthBuying(sim, r));
+    if (prey && !takeoverState(sim).pending) {
+      const { title } = rivalInfo(prey.id);
+      const plan = takeoverPlan(sim, prey);
+      if (!plan.audited) {
+        offer('audit', 'board', 'good', `${title} можна купити`, 'Банк хитається, і власник готовий продати. Спершу перевірте, скільки кредитів там уже мертві.',
+          `Перевірити за ${describeMoney(plan.auditCost)}`, 'rivals.audit', { id: prey.id });
+      } else if (takeoverRefusal(sim, prey) === null && !sim.openCases.some((c) => c.kind === 'takeover')) {
+        offer('takeover', 'board', 'good', `${title} чекає на рішення`, `Прийде ${plan.clients.toLocaleString('uk-UA')} клієнтів, а капіталу піде ${describeMoney(plan.worst.burden)}.`,
+          `Купити за ${describeMoney(plan.price)}`, 'rivals.buy', { id: prey.id });
+      }
+    }
     const weak = livingRivals(sim).find((r) => isShaky(r) && r.trust < sim.state.reputation);
-    if (weak) {
+    if (weak && weak !== prey) {
       const { people, cost } = campaignPlan(sim, weak);
       offer('campaign', 'network', 'good', `${rivalInfo(weak.id).title} хитається`, `Його клієнти шукають, куди піти. До вас готові перейти близько ${people.toLocaleString('uk-UA')}.`,
         `Покликати за ${describeMoney(cost)}`, 'rivals.campaign', { id: weak.id });

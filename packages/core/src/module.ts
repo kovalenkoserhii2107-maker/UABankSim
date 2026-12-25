@@ -83,6 +83,8 @@ export interface SimContext extends SimView {
   registerCommand(spec: CommandSpec): void;
   dispatch(command: Command): CommandResult;
   openCase(spec: CaseSpec, resolve: CaseResolution): void;
+  /** Питання відпало саме: справа зникає без рішення й без запису в стрічці. */
+  withdrawCases(kind: string, actor: string): void;
   readonly openCases: readonly OpenCase[];
   gameOver(outcome: Omit<GameOutcome, 'week'>): void;
 }

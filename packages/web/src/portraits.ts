@@ -76,7 +76,7 @@ export function portrait(who: Person, mood: Tone = 'plain', className = ''): str
 }
 
 const SENDERS: Readonly<Record<string, Person>> = {
-  smear: 'press', cyber: 'guard', fraud: 'calls', sponsorship: 'press', poaching: 'network', 'rival-collapse': 'fund', 'rival-promo': 'press', invasion: 'guard',
+  smear: 'press', cyber: 'guard', fraud: 'calls', sponsorship: 'press', poaching: 'network', 'rival-collapse': 'fund', 'rival-promo': 'press', takeover: 'inspector', merger: 'guard', invasion: 'guard',
   inspection: 'inspector', promotion: 'board', restructuring: 'risk', 'credit-committee': 'corporate', 'directed-loan': 'insider', payroll: 'corporate', dividends: 'board',
 };
 export const sender = (kind: string): Person => SENDERS[kind] ?? 'board';

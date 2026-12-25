@@ -28,6 +28,8 @@ export const BankEvents = {
   rateMatch: 'bank:rate-match',
   /** Акціонери просять видати кредит "своїм". */
   directedLoan: 'bank:directed-loan',
+  /** Куплено чужий банк цілком. */
+  bankAcquired: 'bank:acquired',
   /** Зміна довіри ради директорів. */
   confidence: 'bank:confidence',
 } as const;
@@ -57,6 +59,17 @@ export interface BranchesGainedEvent extends SimEvent {
   readonly branch: string;
   readonly count: number;
   readonly price: Money;
+}
+
+/** Кожен модуль забирає свою частину чужого балансу. Суми — млн грн, `termUsd` — млн доларів. */
+export interface BankAcquiredEvent extends SimEvent {
+  readonly type: typeof BankEvents.bankAcquired;
+  readonly id: string;
+  readonly clients: number;
+  readonly deposits: { readonly termUah: number; readonly termUsd: number; readonly current: number; readonly rate: number };
+  readonly loans: { readonly performing: number; readonly npl: number; readonly rate: number; readonly pd: number };
+  readonly branches: Readonly<Record<string, number>>;
+  readonly property: Money;
 }
 
 export interface RateMatchEvent extends SimEvent {

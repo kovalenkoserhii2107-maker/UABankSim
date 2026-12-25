@@ -32,6 +32,7 @@ import {
   createRivals,
   createShocks,
   createTerm,
+  createTakeover,
   createTreasury,
   tradeUsd,
   type BoardConfig,
@@ -270,6 +271,7 @@ export function buildModules(scenario: ScenarioDefinition): SimModule[] {
     createTreasury({ buffer: scenario.treasuryBuffer }),
     createAccounting({ openingAllowance: scenario.opening.allowanceShare ?? 1 }),
     createBoard(scenario.board),
+    createTakeover(),
     createShocks({ headlines: (week, ctx) => headlinesAt(week, ctx.calendar) }),
     createDeputies(),
     createTerm(scenario.weeks),
@@ -308,7 +310,7 @@ export function createSimulation(id: ScenarioId, options: GameOptions = {}): Sim
  * Версія ігрової моделі. Збереження — це список рішень, і відтворити його можна
  * лише тими самими правилами: змінили економіку — підніміть номер.
  */
-export const MODEL_VERSION = 3;
+export const MODEL_VERSION = 4;
 
 export interface SavedGame {
   readonly version: number;

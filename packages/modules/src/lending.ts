@@ -34,7 +34,7 @@ import { marketShare } from './demand.ts';
 import { depositsState } from './deposits.ts';
 import { REGIONS, networkState } from './network.ts';
 import { hasProject } from './projects.ts';
-import { BankEvents, clamp, writeOff, type BranchesLostEvent } from './shared.ts';
+import { BankEvents, clamp, writeOff, type BankAcquiredEvent, type BranchesLostEvent } from './shared.ts';
 
 export type LoanProduct = 'cash' | 'card';
 
@@ -129,6 +129,13 @@ export function cohortAllowance(cohort: LoanCohort, stress: number): Money {
   return sum([scale(cohort.stage1, pd * RETAIL_LGD * 0.55), scale(cohort.stage2, 0.45), scale(cohort.stage3, RETAIL_LGD)]);
 }
 
+/** Резерв під готовий портфель, який переходить до банку: живі й мертві кредити, млн грн. */
+export const bookAllowance = (view: Pick<SimView, 'macro'>, performing: number, npl: number, pd: number): Money =>
+  cohortAllowance(
+    { product: 'cash', rate: 0, pd, left: 1, age: 0, stage1: mln(performing), stage2: zero(), stage3: mln(npl), weeksInDefault: 0 },
+    view.macro.stress,
+  );
+
 const outstanding = (c: LoanCohort): Money => sum([c.stage1, c.stage2, c.stage3]);
 export const retailPortfolio = (view: Pick<SimView, 'state'>): Money => sum(lendingState(view).cohorts.map(outstanding));
 export const retailNpl = (view: Pick<SimView, 'state'>): Money => sum(lendingState(view).cohorts.map((c) => c.stage3));
@@ -178,6 +185,8 @@ export function createLending(config: LendingConfig = {}): SimModule {
         }
       });
 
+      ctx.bus.on<BankAcquiredEvent>(BankEvents.bankAcquired, ({ loans }) => inherit(ctx, state, loans));
+
       ctx.bus.on(CoreEvents.weekMain, () => {
         repay(ctx, state);
         migrate(ctx, state);
@@ -224,8 +233,9 @@ function inherit(ctx: SimContext, state: LendingState, from: NonNullable<Lending
     });
   }
   // Ділення на когорти могло загубити копійки — віддаємо їх останній.
-  const last = state.cohorts[slices - 1] as LoanCohort;
-  last.stage1 = add(last.stage1, subtract(principal, sum(state.cohorts.map(outstanding))));
+  const fresh = state.cohorts.slice(-slices);
+  const last = fresh[slices - 1] as LoanCohort;
+  last.stage1 = add(last.stage1, subtract(principal, sum(fresh.map(outstanding))));
 }
 
 function byProduct(cohorts: readonly LoanCohort[], pick: (c: LoanCohort) => Money): ReturnType<typeof credit>[] {

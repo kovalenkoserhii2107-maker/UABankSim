@@ -28,6 +28,7 @@ export interface Condition {
   readonly tone: Tone;
 }
 export function condition(r: Rival): Condition {
+  if (r.yours) return { word: 'ваш', tone: 'good' };
   if (r.closedWeek !== null) return { word: 'закрито', tone: 'plain' };
   if (isShaky(r)) return { word: 'хитається', tone: 'bad' };
   return r.strength < SHAKY + 0.15 ? { word: 'тримається', tone: 'warn' } : { word: 'міцний', tone: 'good' };
@@ -36,7 +37,7 @@ export function condition(r: Rival): Condition {
 /** Обличчя видає стан справ: у закритого банку воно найсумніше. */
 export function boss(r: Rival, className = ''): string {
   const { tone } = condition(r);
-  return portrait(BOSSES[r.id], r.closedWeek !== null ? 'bad' : r.grudge > 0 && tone === 'good' ? 'warn' : tone, className);
+  return portrait(BOSSES[r.id], r.yours ? 'warn' : r.closedWeek !== null ? 'bad' : r.grudge > 0 && tone === 'good' ? 'warn' : tone, className);
 }
 
 const CALM: Readonly<Record<RivalId, string>> = {
@@ -66,12 +67,21 @@ const ANGRY: Readonly<Partial<Record<RivalId, string>>> = {
   promin: 'Ви не знаєте, з ким зв’язались.',
 };
 
+const OURS: Readonly<Partial<Record<RivalId, string>>> = {
+  forsazh: 'Тепер я у вас начальник відділу. Де моя реклама?',
+  pixel: 'Код у репозиторії. Документації немає.',
+  alpen: 'Сподіваюсь, у вас є процедури.',
+  chumak: 'Бережіть наших людей. Вони вас ще не знають.',
+  promin: 'Ключі на столі. У сейф краще не заглядайте.',
+};
+
 /** Репліка суперника: з неї видно, чого від нього чекати. */
 export function speech(r: Rival): string {
+  if (r.yours) return OURS[r.id] ?? 'Табличку на дверях уже поміняли.';
   if (r.closedWeek !== null) return 'Дякуємо, що були з нами. Виплатами займається Фонд гарантування.';
   return (r.grudge > 0 && ANGRY[r.id]) || (r.promo > 0 && PROMO[r.id]) || (isShaky(r) && SHAKING[r.id]) || CALM[r.id];
 }
 
 /** Коли закрили: для підписів. */
-export const closedText = (sim: Simulation, r: Rival): string => (r.closedWeek === null ? '' : `закрито, ${sim.calendar.formatShort(r.closedWeek)}`);
+export const closedText = (sim: Simulation, r: Rival): string => (r.closedWeek === null ? '' : `${r.yours ? 'ваш' : 'закрито'}, ${sim.calendar.formatShort(r.closedWeek)}`);
 export const shortOf = (id: BankId): string => (id === 'own' ? 'Ви' : rivalInfo(id).short);

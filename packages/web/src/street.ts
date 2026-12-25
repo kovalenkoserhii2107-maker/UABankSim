@@ -16,7 +16,7 @@ import { decimal, percent, esc, type Tone } from './text.ts';
 /** Конкурент на вашій вулиці. */
 interface Neighbour {
   readonly id: RivalId;
-  readonly state: 'open' | 'shaky' | 'closed';
+  readonly state: 'open' | 'shaky' | 'closed' | 'yours';
   /** Щойно закрився: про це ще говорять. */
   readonly news: boolean;
   /** Ставка на плакаті, якщо йде акція. */
@@ -69,8 +69,8 @@ export function readScene(sim: Simulation): Scene {
     war: year > 2022 || (year === 2022 && (month > 2 || (month === 2 && weekOfMonth === 4))),
     neighbours: rivalsState(sim).rivals.map((r) => ({
       id: r.id,
-      state: r.closedWeek !== null ? 'closed' : isShaky(r) ? 'shaky' : 'open',
-      news: r.closedWeek !== null && sim.ticks - r.closedWeek < 12,
+      state: r.yours ? 'yours' : r.closedWeek !== null ? 'closed' : isShaky(r) ? 'shaky' : 'open',
+      news: !r.yours && r.closedWeek !== null && sim.ticks - r.closedWeek < 12,
       promo: r.promo > 0 ? percent(rivalDepositRate(sim, r), 0) : null,
     })),
   };
@@ -136,19 +136,23 @@ const ADDRESSES: Readonly<Record<RivalId, number>> = { kasa: 2, forsazh: 3, prom
 
 function shopfront(n: Neighbour): string {
   const [x, h, w] = HOUSES[ADDRESSES[n.id]] ?? HOUSES[0];
-  const { title, short } = rivalInfo(n.id);
+  const yours = n.state === 'yours';
+  const { title } = rivalInfo(n.id);
+  // Куплений банк носить уже ваш знак.
+  const short = yours ? 'Тепер ви' : rivalInfo(n.id).short;
   const closed = n.state === 'closed';
-  const mark = (left: number, top: number, size: number): string => `<g fill="#fff" transform="translate(${left} ${top}) scale(${(size / 24).toFixed(2)})">${signOf(n.id)}</g>`;
+  const brand = `brand--${closed ? 'closed' : yours ? 'own' : n.id}`;
+  const mark = (left: number, top: number, size: number): string => `<g fill="#fff" transform="translate(${left} ${top}) scale(${(size / 24).toFixed(2)})">${signOf(yours ? 'own' : n.id)}</g>`;
   if (n.id === 'pixel') {
     // Вулиця обрізана праворуч, тому щит стоїть ближче до лівого краю даху.
     const [left, top] = [1040, GROUND - 96 - 48];
-    return hot('rival-pixel', title, `<path class="post" d="M${left + 12} ${top + 34}v16M${left + 54} ${top + 34}v16"/>${rect(`brand--${closed ? 'closed' : n.id}`, left, top, 66, 34, 2)}${mark(left + 3, top + 4, 17)}<text class="shop-word" x="${left + 42}" y="${top + 16}" text-anchor="middle">${closed ? 'ЗАЧИ-' : short.slice(0, 7)}</text><text class="shop-word" x="${left + (closed ? 42 : 33)}" y="${top + 28}" text-anchor="middle">${closed ? 'НЕНО' : n.promo ? `вклад ${n.promo}` : 'без черг'}</text>`);
+    return hot('rival-pixel', title, `<path class="post" d="M${left + 12} ${top + 34}v16M${left + 54} ${top + 34}v16"/>${rect(brand, left, top, 66, 34, 2)}${mark(left + 3, top + 4, 17)}<text class="shop-word" x="${left + 42}" y="${top + 16}" text-anchor="middle">${closed ? 'ЗАЧИ-' : yours ? 'Тепер' : short.slice(0, 7)}</text><text class="shop-word" x="${left + (closed ? 42 : 33)}" y="${top + 28}" text-anchor="middle">${closed ? 'НЕНО' : n.promo ? `вклад ${n.promo}` : yours ? 'це ви' : 'без черг'}</text>`);
   }
   const top = GROUND - 48;
   const front = closed
     ? `${rect('pane', x + 6, top + 18, w - 12, 30)}<path class="planks" d="M${x + 4} ${top + 24}l${w - 8} 12M${x + 4} ${top + 38}l${w - 8} -12"/>`
     : `${rect('lit', x + 8, top + 19, w - 42, 22, 1)}${rect('door', x + w - 28, top + 18, 18, 30, 1)}${n.promo ? `${rect('poster', x + 12, top + 20, w - 50, 20, 1)}<text class="poster-word" x="${x + 12 + (w - 50) / 2}" y="${top + 34.5}" text-anchor="middle">${n.promo}</text>` : ''}`;
-  return hot(`rival-${n.id}`, title, `${rect('shop', x, top, w, 48)}${front}${rect(`brand--${closed ? 'closed' : n.id}`, x - 2, top, w + 4, 16, 1)}${mark(x + 2, top + 1.5, 13)}<text class="shop-word" x="${x + 19}" y="${top + 11.5}">${closed ? 'ЗАЧИНЕНО' : esc(short)}</text>${
+  return hot(`rival-${n.id}`, title, `${rect('shop', x, top, w, 48)}${front}${rect(brand, x - 2, top, w + 4, 16, 1)}${mark(x + 2, top + 1.5, 13)}<text class="shop-word" x="${x + 19}" y="${top + 11.5}">${closed ? 'ЗАЧИНЕНО' : esc(short)}</text>${
     n.state === 'shaky' ? `<path class="crack" d="M${x + w - 20} ${GROUND - h}l-8 15 7 10 -9 16"/>` : ''}`);
 }
 

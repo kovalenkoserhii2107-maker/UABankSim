@@ -28,7 +28,7 @@ import {
 } from '@uabanksim/core';
 import { hasProject } from './projects.ts';
 import { elbowRoom } from './rivals.ts';
-import { BankEvents, atPrices, clamp, raiseCash, spendable, type BranchesGainedEvent, type BranchesLostEvent } from './shared.ts';
+import { BankEvents, atPrices, clamp, raiseCash, spendable, type BankAcquiredEvent, type BranchesGainedEvent, type BranchesLostEvent } from './shared.ts';
 
 export type RegionId = 'kyiv' | 'west' | 'south' | 'center' | 'north' | 'east';
 export type BranchType = 'hub' | 'full' | 'universal' | 'kiosk';
@@ -249,6 +249,10 @@ export function createNetwork(config: NetworkConfig): SimModule {
         ctx.post('Придбання відділень закритого банку', debit(ACC.fixedAssets, price), credit(ACC.nostroNbu, price));
         state.branches[region as RegionId][branch as BranchType] += count;
         ctx.log(`Відділення закритого банку тепер ваші: ${count}, ${REGIONS.find((r) => r.id === region)?.title ?? ''}`, 'success');
+      });
+      ctx.bus.on<BankAcquiredEvent>(BankEvents.bankAcquired, ({ branches, property }) => {
+        ctx.post('Приміщення купленого банку', debit(ACC.fixedAssets, property), credit(ACC.nostroNbu, property));
+        for (const { id } of REGIONS) state.branches[id].universal += branches[id] ?? 0;
       });
       ctx.bus.on<BranchesLostEvent>(BankEvents.branchesLost, ({ region, share }) => {
         let lost = 0;

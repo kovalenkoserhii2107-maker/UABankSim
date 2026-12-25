@@ -12,6 +12,8 @@ import { existsSync, mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { chromium } from 'playwright';
+import { createSimulation, saveGame } from '../data/dist/index.js';
+import { isShaky, livingRivals, takeoverPlan, takeoverRefusal } from '../modules/dist/index.js';
 
 const page = pathToFileURL(resolve('dist-web/UABankSim.html')).href;
 const shots = 'dist-web/shots';
@@ -207,6 +209,65 @@ async function phone(width, scheme, scenario, prefix) {
   await visitSheets(tab, prefix);
 }
 
+/** Гра, збережена за крок до купівлі банку: його книги вже перевірено. */
+function beforeDeal(seed) {
+  const sim = createSimulation('crisis-2014', { seed });
+  const act = (type, params) => sim.dispatch({ type, params }).ok;
+  for (const area of ['retail', 'corporate', 'treasury', 'network', 'risk']) act('area.delegate', { area, on: true });
+  while (sim.state.isAlive) {
+    const target = livingRivals(sim).find((r) => r.id === 'chumak' && isShaky(r));
+    if (target) {
+      if (takeoverRefusal(sim, target) === null && takeoverPlan(sim, target).worst.h2 > 0.2) return { save: saveGame('crisis-2014', seed, sim), sim };
+    }
+    for (const open of sim.openCases) if (open.area === 'board') act('case.resolve', { id: open.id, option: open.advice?.option ?? open.fallback });
+    sim.tick();
+  }
+  throw new Error('Банк так і не вдалося купити');
+}
+
+/** Перевірка, угода, нова вивіска й перенесення рахунків. */
+async function deal(options, prefix) {
+  const { save } = beforeDeal(101);
+  const tab = await open(options);
+  await tab.evaluate((game) => window.localStorage.setItem('uabanksim.v2', JSON.stringify(game)), save);
+  await tab.reload();
+  await tab.click('[data-do="resume"]');
+  await tab.click('#tab-market');
+  const banks = await tab.locator('.city li').count();
+  await tab.screenshot({ path: `${shots}/${prefix}for-sale.png`, fullPage: true });
+  await tab.click('.rivals #rival-chumak');
+  const shot = async (name) => {
+    await tab.waitForTimeout(260);
+    assert.ok((await tab.$eval('.sheet__body', (e) => e.scrollWidth - e.clientWidth)) <= 0, `${name}: панель їздить убік`);
+    await tab.locator('#sheet').screenshot({ path: `${shots}/${prefix}${name}.png` });
+  };
+  assert.match(await tab.textContent('.deal'), /невідомо/);
+  await shot('deal-rumour');
+  await tab.click('[data-command="rivals.audit"]');
+  assert.match(await tab.textContent('.deal'), /Аудитори вже там/);
+  await closeSheet(tab);
+  await tab.click('#tab-bank');
+  for (let i = 0; i < 4 && (await tab.locator('.case', { hasText: 'кредитів мертві' }).count()) === 0; i += 1) await tab.click('#step-week');
+  await tab.screenshot({ path: `${shots}/${prefix}deal-case.png`, fullPage: true });
+  await tab.click('#tab-market');
+  await tab.click('.rivals #rival-chumak');
+  assert.doesNotMatch(await tab.textContent('.deal'), /невідомо/);
+  await shot('deal-audited');
+  await tab.click('[data-command="rivals.buy"]');
+  assert.match(await tab.textContent('.sheet__body'), /Ви купили цей банк/);
+  await shot('deal-done');
+  await closeSheet(tab);
+  assert.equal(await tab.locator('.city li').count(), banks - 1);
+  await tab.click('#tab-bank');
+  assert.equal(await tab.locator('.case', { hasText: 'кредитів мертві' }).count(), 0, 'лист про куплений банк лишився на столі');
+  assert.match(await tab.textContent('.street--main'), /Тепер/);
+  await tab.screenshot({ path: `${shots}/${prefix}deal-street.png`, fullPage: true });
+  for (let i = 0; i < 4 && (await tab.locator('.case', { hasText: 'переносимо рахунки' }).count()) === 0; i += 1) await tab.click('#step-week');
+  await tab.screenshot({ path: `${shots}/${prefix}merger-case.png`, fullPage: true });
+  await tab.locator('.case', { hasText: 'переносимо рахунки' }).locator('.option').last().click();
+  await noSidewaysScroll(tab, 'після купівлі');
+}
+
 /** Гра до кінця: бездіяльного гравця чекає підсумок, а не порожній екран. */
 async function finale() {
   // Без анімації хід «До події» миттєвий: заразом перевіряємо й цей режим.
@@ -223,7 +284,9 @@ async function finale() {
   return text.replace(/\s+/g, ' ').slice(0, 220);
 }
 
-const [played, ending] = await Promise.all([desktop(), finale(), phone(390, 'dark', 'crisis-2022', 'phone-'), phone(360, 'light', 'career', 'small-')]);
+const [played, ending] = await Promise.all([desktop(), finale(), phone(390, 'dark', 'crisis-2022', 'phone-'), phone(360, 'light', 'career', 'small-'),
+  deal({ viewport: { width: 1360, height: 900 }, colorScheme: 'light' }, ''),
+  deal({ viewport: { width: 390, height: 780 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, colorScheme: 'dark' }, 'phone-')]);
 await browser.close();
 assert.deepEqual(errors, [], 'помилки в консолі');
 console.log('Інтерфейс працює:', played, ending);

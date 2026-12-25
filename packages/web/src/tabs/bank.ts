@@ -15,9 +15,8 @@ import { badge, esc, facts, negate, plural, signed, weeksText, type Tone } from 
 import { section } from './common.ts';
 
 export function bank(session: Session, result: Verdict | null, chosenCase: number | null, allTips: boolean): string {
-  const { sim, history, before } = session;
-  const month = history[Math.max(0, history.length - 5)];
-  const change = toMln(sim.equity()) - (month?.equity ?? 0);
+  const { sim, before } = session;
+  const change = toMln(sim.incomeOver(4).netProfit);
   const profit = sim.ticks === 0 ? 'натисніть для подробиць' : `${change < 0 ? '−' : '+'}${shortMln(Math.abs(change))} за місяць`;
   return `${result ? finale(session, result) : ''}${vitalsHtml(session)}
     <div class="desk">
@@ -95,8 +94,8 @@ const DETAILS: Readonly<Record<string, string>> = {
 };
 
 function tip(a: Advice): string {
-  const look = a.id === 'campaign' ? `rival-${String(a.command.params['id'])}` : DETAILS[a.id];
-  const picture = a.command.type === 'project.start' ? projectIcon(String(a.command.params['id'])) : a.id === 'marketing' || a.id === 'campaign' ? 'megaphone' : AREA_ICONS[a.area];
+  const look = a.command.type.startsWith('rivals.') ? `rival-${String(a.command.params['id'])}` : DETAILS[a.id];
+  const picture = a.command.type === 'project.start' ? projectIcon(String(a.command.params['id'])) : a.id === 'marketing' || a.id === 'campaign' ? 'megaphone' : a.id === 'audit' || a.id === 'takeover' ? 'handshake' : AREA_ICONS[a.area];
   const more = look
     ? `<button type="button" class="button button--quiet" id="more-${a.id}" data-do="sheet" data-value="${look}">Подробиці</button>`
     : '<button type="button" class="button button--quiet" data-do="tab" data-value="map">На карті</button>';

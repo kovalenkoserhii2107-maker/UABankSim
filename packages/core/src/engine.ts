@@ -85,6 +85,8 @@ export class Simulation implements SimView {
   #macro: MacroState;
   /** Глибина: команди, породжені самою симуляцією, у журнал не потрапляють. */
   #running = false;
+  /** Команда виконується всередині іншої: гравець віддав лише зовнішню. */
+  #nested = false;
 
   constructor(options: SimulationOptions) {
     this.calendar = new GameCalendar(options.startYear, options.startMonth ?? 1);
@@ -182,7 +184,7 @@ export class Simulation implements SimView {
     if (!this.state.isAlive) return 'Гру завершено';
     const spec = this.#commands.get(command.type);
     if (!spec) return `Невідома команда "${command.type}"`;
-    if (!this.#running) {
+    if (!this.#running && !this.#nested) {
       const area = this.#areaOf(command, spec);
       if (!this.state.granted.has(area)) return 'Це поза вашими повноваженнями';
       if (this.state.delegated.has(area) && command.type !== DELEGATE) return 'Напрям доручено заступнику';
@@ -200,8 +202,14 @@ export class Simulation implements SimView {
   dispatch(command: Command): CommandResult {
     const error = this.whyNot(command);
     if (error !== null) return { ok: false, error };
-    (this.#commands.get(command.type) as CommandSpec).run(command.params);
-    if (!this.#running) this.#commandLog.push({ ...command, tick: this.#ticks });
+    const outer = !this.#nested;
+    this.#nested = true;
+    try {
+      (this.#commands.get(command.type) as CommandSpec).run(command.params);
+    } finally {
+      if (outer) this.#nested = false;
+    }
+    if (outer && !this.#running) this.#commandLog.push({ ...command, tick: this.#ticks });
     return { ok: true };
   }
 
@@ -319,6 +327,12 @@ export class Simulation implements SimView {
     });
   }
 
+  #withdrawCases(kind: string, actor: string): void {
+    for (const pending of this.#cases.filter((c) => c.view.kind === kind && c.view.actor === actor)) {
+      this.#cases.splice(this.#cases.indexOf(pending), 1);
+    }
+  }
+
   // --- Службове -----------------------------------------------------------
 
   #assertDependencies(): void {
@@ -389,6 +403,7 @@ export class Simulation implements SimView {
       },
       dispatch: (command) => sim.dispatch(command),
       openCase: (spec, resolve) => sim.#openCase(spec, resolve),
+      withdrawCases: (kind, actor) => sim.#withdrawCases(kind, actor),
       gameOver(outcome) {
         if (!sim.state.isAlive) return;
         sim.state.finish({ ...outcome, week: sim.week });

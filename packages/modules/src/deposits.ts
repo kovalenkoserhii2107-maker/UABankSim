@@ -35,7 +35,7 @@ import {
 import { marketShare, presence, trustFactor } from './demand.ts';
 import { hasProject } from './projects.ts';
 import { pressure } from './rivals.ts';
-import { BankEvents, clamp, type ClientsGainedEvent, type PanicShockEvent, type RateMatchEvent } from './shared.ts';
+import { BankEvents, clamp, type BankAcquiredEvent, type ClientsGainedEvent, type PanicShockEvent, type RateMatchEvent } from './shared.ts';
 
 export type DepositCurrency = 'UAH' | 'USD';
 
@@ -153,6 +153,10 @@ export function createDeposits(config: DepositsConfig): SimModule {
       ctx.bus.on<ClientsGainedEvent>(BankEvents.clientsGained, ({ count, payroll }) => {
         state.clients += count;
         if (payroll) state.payrollClients += count;
+      });
+      ctx.bus.on<BankAcquiredEvent>(BankEvents.bankAcquired, ({ clients, deposits }) => {
+        state.clients += clients;
+        inherit(ctx, state, deposits);
       });
       ctx.bus.on<RateMatchEvent>(BankEvents.rateMatch, ({ ratio }) => {
         state.follow.UAH = ratio;
