@@ -48,6 +48,7 @@ import { badge, count, decimal, esc, facts, mlnUah, percent, ratioText, uah } fr
 import { equityChart, profitDrivers, volumesChart } from './bank.ts';
 import { areaBar, capitalForm, commandButton, table } from './common.ts';
 import { rivalBody } from './market.ts';
+import { securedBody } from './secured.ts';
 
 export type SheetId = NodeId | 'profit' | 'team' | `vital-${VitalId}` | `rival-${RivalId}`;
 
@@ -150,7 +151,14 @@ const SHEETS: Readonly<Record<NodeId | 'profit' | 'team', (session: Session) => 
         part('Прострочили, ще можуть повернутись', stage('stage2')),
         part('Не платять', stage('stage3')),
       ])}<p class="hint">Минулого тижня видали ${esc(uah(lastIssued))}.</p>
-      <div class="action">${commandButton(sim, `Продати неплатників за ${uah(scale(retailNpl(sim), nplPrice(sim)))}`, 'lending.sell-npl', {}, { explain: true })}</div>`,
+      <div class="action">${commandButton(sim, `Продати неплатників за ${uah(scale(retailNpl(sim), nplPrice(sim)))}`, 'lending.sell-npl', {}, { explain: true })}</div>${links(link('Кредити на житло й авто', 'sheet', 'secured'))}`,
+    };
+  },
+  secured({ sim }) {
+    return {
+      title: 'Житло й авто', icon: 'home', area: 'retail',
+      lead: 'Кредити під заставу: втрат мало, капіталу треба небагато. Але ставка в договорі застигає на роки, а вклади дорожчають за пів року.',
+      body: `${securedBody(sim)}${links(link('Кредити готівкою', 'sheet', 'retail'), link('Вклади в гривні', 'sheet', 'term'))}`,
     };
   },
   corporate({ sim }) {

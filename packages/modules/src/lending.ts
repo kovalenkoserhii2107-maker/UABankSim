@@ -189,7 +189,7 @@ export function createLending(config: LendingConfig = {}): SimModule {
 
       ctx.bus.on(CoreEvents.weekMain, () => {
         repay(ctx, state);
-        migrate(ctx, state);
+        migrate(ctx, state.cohorts);
         collectAndWriteOff(ctx, state);
         originate(ctx, state);
         state.cohorts = state.cohorts.filter((c) => outstanding(c).minor > 0);
@@ -257,9 +257,13 @@ function repay(ctx: SimContext, state: LendingState): void {
   ctx.post('Погашення кредитів населенням', debit(ACC.nostroNbu, total), ...byProduct(state.cohorts, (c) => paid.get(c) ?? zero()));
 }
 
-function migrate(ctx: SimContext, state: LendingState): void {
+/** Частина когорти, від якої залежить, хто перестане платити. */
+export type Migrating = Pick<LoanCohort, 'pd' | 'age' | 'stage1' | 'stage2' | 'stage3' | 'weeksInDefault'>;
+
+/** Тиждень міграції між стадіями. Однакова для кредитів готівкою і під заставу. */
+export function migrate(ctx: SimContext, cohorts: readonly Migrating[]): void {
   const pressure = stressMultiplier(ctx.macro.stress) * ctx.rng.lognormalFactor(0.12);
-  for (const cohort of state.cohorts) {
+  for (const cohort of cohorts) {
     // Дефолти кеш-кредитів достигають: перші тижні платять майже всі.
     const seasoning = Math.min(1.15, 0.2 + cohort.age / 14);
     const weekly = (cohort.pd / WEEKS_IN_YEAR / DEFAULT_GIVEN_DELINQUENT) * pressure * seasoning;

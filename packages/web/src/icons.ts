@@ -35,6 +35,8 @@ const PATHS = {
   stop: 'M6 6h12v12H6z',
   close: 'M5 5l14 14M19 5L5 19',
   clock: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5.5l3.5 2',
+  home: 'M3 11l9-7 9 7M5.5 9.5V20h13V9.5M10 20v-6h4v6',
+  car: 'M3 16v-3.5c0-1.5 1-2 2.5-2.3L8 6.5C8.4 5.6 9 5 10 5h4c1 0 1.7.5 2.2 1.3l2 3.7c1.8.3 2.8 1 2.8 2.7V16zM7 18.5a1.8 1.8 0 1 0 0-3.6 1.8 1.8 0 0 0 0 3.6zM17 18.5a1.8 1.8 0 1 0 0-3.6 1.8 1.8 0 0 0 0 3.6zM8 10h8.5',
   arrow: 'M4 12h16M14 6l6 6-6 6',
 } as const;
 
@@ -44,11 +46,11 @@ export const icon = (name: IconName, className = ''): string =>
   `<svg class="icon ${className}" viewBox="0 0 24 24" aria-hidden="true"><path d="${PATHS[name]}"/></svg>`;
 
 const CASES: Readonly<Record<string, IconName>> = {
-  smear: 'megaphone', cyber: 'bolt', fraud: 'alert', sponsorship: 'star', poaching: 'people', 'rival-collapse': 'bank', 'rival-promo': 'megaphone', takeover: 'handshake', merger: 'chip', invasion: 'shield',
+  smear: 'megaphone', cyber: 'bolt', fraud: 'alert', sponsorship: 'star', poaching: 'people', 'rival-collapse': 'bank', 'rival-promo': 'megaphone', takeover: 'handshake', merger: 'chip', 'housing-program': 'home', refinance: 'home', invasion: 'shield',
   inspection: 'eye', promotion: 'star', restructuring: 'business', 'credit-committee': 'business', 'directed-loan': 'handshake', payroll: 'people', dividends: 'pie',
 };
 const SOURCES: Readonly<Record<string, IconName>> = {
-  deposits: 'people', lending: 'cash', corporate: 'business', treasury: 'dollar', network: 'office', projects: 'chip', regulator: 'eye', board: 'board', career: 'star', accounting: 'pie', demand: 'megaphone', rivals: 'flag', takeover: 'handshake',
+  deposits: 'people', lending: 'cash', secured: 'home', corporate: 'business', treasury: 'dollar', network: 'office', projects: 'chip', regulator: 'eye', board: 'board', career: 'star', accounting: 'pie', demand: 'megaphone', rivals: 'flag', takeover: 'handshake',
 };
 /** Хто приніс новину. */
 export const sourceIcon = (source: string): IconName => SOURCES[source] ?? 'alert';

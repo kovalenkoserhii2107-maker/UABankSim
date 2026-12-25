@@ -10,6 +10,7 @@ import { REGIONS, networkState, type BranchType, type RegionId } from './network
 import { PROJECTS, projectsState, type ProjectDefinition } from './projects.ts';
 import { elbowRoom } from './rivals.ts';
 import { clamp, spendable } from './shared.ts';
+import { SECURED, SECURED_PRODUCTS, launchCost, securedState, type SecuredProduct } from './secured.ts';
 import { usdPosition, usdPurchaseLimit } from './treasury.ts';
 
 /** Поріг скорингу: суворіший, коли росте прострочка, приходить криза або бракує капіталу. */
@@ -34,6 +35,23 @@ export const roundTrade = (usd: number): number => Math.floor(usd * 100) / 100;
 export function isHealthy(view: SimView): boolean {
   const ratios = view.ratios();
   return ratios.h2 > 0.18 && ratios.lcr > 1.4 && view.macro.stress < 0.55;
+}
+
+/** Перший внесок: у грозу просимо більше, бо й застава дешевшає. */
+export const fittingDown = (view: SimView, product: SecuredProduct): number =>
+  Math.round((SECURED[product].down - 0.05 + view.macro.stress * 0.25) * 20) / 20;
+
+/** Довгі кредити чекають, коли бракує капіталу, готових грошей або спокою. */
+export function shouldPauseSecured(view: SimView): boolean {
+  const { h2, lcr } = view.ratios();
+  return h2 < 0.13 || lcr < 1.2 || view.macro.stress > 0.75;
+}
+
+/** Який кредит під заставу почати наступним: спершу авто, бо він коротший. */
+export function nextSecured(view: SimView): SecuredProduct | undefined {
+  const { offers } = securedState(view);
+  const id = SECURED_PRODUCTS.find((p) => !offers[p].launched);
+  return id && isHealthy(view) && launchCost(view, id).minor <= spendable(view).minor * 0.12 ? id : undefined;
 }
 
 /** Проєкти, що не з'їдять більше восьмої частини вільних коштів, за порядком користі. */

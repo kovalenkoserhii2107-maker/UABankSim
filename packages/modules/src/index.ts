@@ -14,6 +14,7 @@ export * from './network.ts';
 export * from './projects.ts';
 export * from './regulator.ts';
 export * from './rivals.ts';
+export * from './secured.ts';
 export * from './shared.ts';
 export * from './shocks.ts';
 export * from './takeover.ts';

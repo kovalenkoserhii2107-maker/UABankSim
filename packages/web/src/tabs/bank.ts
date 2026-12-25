@@ -90,12 +90,13 @@ const TIP_WORD: Readonly<Record<Advice['tone'], string>> = { bad: 'термін�
 /** Де подивитись подробиці, перш ніж погоджуватись. */
 const DETAILS: Readonly<Record<string, string>> = {
   liquidity: 'term', 'rate-low': 'term', 'rate-high': 'term', 'usd-high': 'usd', capital: 'capital', fx: 'foreign', prudence: 'vital-attention', stance: 'vital-attention',
+  'secured-start': 'secured', 'secured-pause': 'secured', 'secured-resume': 'secured', 'secured-down': 'secured', program: 'secured',
   'cutoff-up': 'retail', 'cutoff-down': 'retail', npl: 'retail', 'bonds-up': 'bonds', 'bonds-down': 'bonds',
 };
 
 function tip(a: Advice): string {
   const look = a.command.type.startsWith('rivals.') ? `rival-${String(a.command.params['id'])}` : DETAILS[a.id];
-  const picture = a.command.type === 'project.start' ? projectIcon(String(a.command.params['id'])) : a.id === 'marketing' || a.id === 'campaign' ? 'megaphone' : a.id === 'audit' || a.id === 'takeover' ? 'handshake' : AREA_ICONS[a.area];
+  const picture = a.command.type === 'project.start' ? projectIcon(String(a.command.params['id'])) : a.id === 'marketing' || a.id === 'campaign' ? 'megaphone' : a.id === 'audit' || a.id === 'takeover' ? 'handshake' : DETAILS[a.id] === 'secured' ? (a.command.params['product'] === 'car' ? 'car' : 'home') : AREA_ICONS[a.area];
   const more = look
     ? `<button type="button" class="button button--quiet" id="more-${a.id}" data-do="sheet" data-value="${look}">Подробиці</button>`
     : '<button type="button" class="button button--quiet" data-do="tab" data-value="map">На карті</button>';

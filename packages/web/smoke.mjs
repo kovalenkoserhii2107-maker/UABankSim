@@ -55,7 +55,7 @@ async function live(tab, turns) {
 }
 
 const TABS = ['bank', 'map', 'market', 'board', 'reports'];
-const SHEETS = ['accounts', 'term', 'usd', 'firms', 'debts', 'capital', 'retail', 'corporate', 'nbu', 'bonds', 'foreign', 'cash', 'premises', 'profit'];
+const SHEETS = ['accounts', 'term', 'usd', 'firms', 'debts', 'capital', 'retail', 'secured', 'corporate', 'nbu', 'bonds', 'foreign', 'cash', 'premises', 'profit'];
 const VITALS = ['h2', 'lcr', 'confidence', 'mood', 'attention', 'weather'];
 
 const openSheet = async (tab, id) => {
@@ -268,6 +268,53 @@ async function deal(options, prefix) {
   await noSidewaysScroll(tab, 'після купівлі');
 }
 
+/** Гра напередодні програми «Доступна іпотека»: роздріб веде гравець, решту — заступники. */
+function beforeProgram() {
+  const sim = createSimulation('career', { seed: 7 });
+  const act = (type, params) => sim.dispatch({ type, params }).ok;
+  while (sim.state.isAlive && sim.ticks < 103) {
+    for (const area of sim.state.granted) if (!sim.state.isDeputised(area)) act('area.delegate', { area, on: true });
+    sim.tick();
+  }
+  act('area.delegate', { area: 'retail', on: false });
+  for (const product of ['car', 'home']) act('secured.sell', { product });
+  return saveGame('career', 7, sim);
+}
+
+/** Іпотека й автокредити: запуск, внесок, державна програма, ножиці ставок. */
+async function pledge(options, prefix) {
+  const tab = await open(options);
+  await begin(tab, 'sandbox');
+  await openSheet(tab, 'node-secured');
+  await tab.screenshot({ path: `${shots}/${prefix}secured-new.png` });
+  await tab.click('#loan-car [data-command="secured.open"]');
+  assert.match(await tab.textContent('#loan-car h3'), /видаємо/);
+  await tab.click('#choice-down-car-2');
+  assert.equal(await tab.getAttribute('#choice-down-car-2', 'aria-pressed'), 'true');
+  await tab.locator('#loan-home [data-command="secured.open"]').click();
+  await closeSheet(tab);
+  await live(tab, 1);
+  assert.match(await tab.textContent('.outside figcaption'), /авто й квартири/);
+
+  await tab.evaluate((game) => window.localStorage.setItem('uabanksim.v2', JSON.stringify(game)), beforeProgram());
+  await tab.reload();
+  await tab.click('[data-do="resume"]');
+  const letter = tab.locator('.case', { hasText: 'Доступна іпотека' });
+  for (let i = 0; i < 6 && (await letter.count()) === 0; i += 1) await tab.click('#step-week');
+  await tab.screenshot({ path: `${shots}/${prefix}program-case.png`, fullPage: true });
+  await letter.locator('.option').first().click();
+  await tab.click('#step-week');
+  await tab.locator('.street--main [data-value="secured"]').first().click();
+  assert.match(await tab.textContent('#loan-home'), /ви в програмі/);
+  assert.match(await tab.textContent('#loan-home .scissors'), /Чи окупаються/);
+  assert.ok((await tab.$eval('.sheet__body', (e) => e.scrollWidth - e.clientWidth)) <= 0, 'панель застави їздить убік');
+  await tab.waitForTimeout(260);
+  for (const id of ['car', 'home']) {
+    await tab.locator(`#loan-${id}`).evaluate((e) => e.scrollIntoView());
+    await tab.screenshot({ path: `${shots}/${prefix}secured-${id}.png` });
+  }
+}
+
 /** Гра до кінця: бездіяльного гравця чекає підсумок, а не порожній екран. */
 async function finale() {
   // Без анімації хід «До події» миттєвий: заразом перевіряємо й цей режим.
@@ -285,6 +332,8 @@ async function finale() {
 }
 
 const [played, ending] = await Promise.all([desktop(), finale(), phone(390, 'dark', 'crisis-2022', 'phone-'), phone(360, 'light', 'career', 'small-'),
+  pledge({ viewport: { width: 1360, height: 900 }, colorScheme: 'light' }, ''),
+  pledge({ viewport: { width: 390, height: 780 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, colorScheme: 'dark' }, 'phone-'),
   deal({ viewport: { width: 1360, height: 900 }, colorScheme: 'light' }, ''),
   deal({ viewport: { width: 390, height: 780 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, colorScheme: 'dark' }, 'phone-')]);
 await browser.close();

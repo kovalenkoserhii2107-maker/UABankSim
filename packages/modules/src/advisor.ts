@@ -24,16 +24,20 @@ import {
   closingTrade,
   fittingBondShare,
   fittingCutoff,
+  fittingDown,
   isHealthy,
   nextProject,
+  nextSecured,
   nextSite,
   roundTrade,
+  shouldPauseSecured,
 } from './judgement.ts';
 import { lendingState, retailNpl } from './lending.ts';
 import { REGIONS, awarenessGain, branchType, networkState } from './network.ts';
 import { definitionOf, hasProject, projectCost } from './projects.ts';
 import { regulatorState } from './regulator.ts';
 import { campaignPlan, isShaky, livingRivals, rivalInfo } from './rivals.ts';
+import { SECURED, SECURED_PRODUCTS, housingProgram, launchCost, programRate, securedState } from './secured.ts';
 import { usdPosition } from './treasury.ts';
 import { saleRefusal, takeoverPlan, takeoverRefusal, takeoverState, worthBuying } from './takeover.ts';
 
@@ -136,6 +140,37 @@ export function advise(sim: Simulation): readonly Advice[] {
   if (ratios.nplRatio > 0.2 && ratios.h2 > 0.12 && macro.stress < 0.5) {
     offer('npl', 'risk', 'warn', 'Мертві борги псують баланс', `Не платять ${describeMoney(retailNpl(sim))} з роздрібних кредитів. Колектори заберуть їх за частку ціни.`,
       'Продати борги', 'lending.sell-npl', {});
+  }
+  const { offers, program } = securedState(sim);
+  const live = SECURED_PRODUCTS.filter((p) => offers[p].open);
+  if (shouldPauseSecured(sim)) {
+    const [first] = live;
+    if (first) {
+      offer('secured-pause', 'retail', 'warn', `${SECURED[first].title}: краще зачекати`,
+        macro.stress > 0.75 ? 'У грозу застава дешевшає, а люди втрачають роботу. Старі кредити працюють далі.' : 'Довгий кредит забирає капітал і гроші на роки, а їх зараз обмаль.',
+        'Призупинити видачу', 'secured.open', { product: first, on: false });
+    }
+  } else {
+    const shy = live.find((p) => fittingDown(sim, p) - offers[p].down > 0.07);
+    if (shy) {
+      offer('secured-down', 'retail', 'warn', `${SECURED[shy].title}: замалий внесок`, 'Хто вклав мало свого, той легко кидає кредит, а застава його не покриває.',
+        `Просити внесок ${describePercent(fittingDown(sim, shy), 0)}`, 'secured.down', { product: shy, value: fittingDown(sim, shy) });
+    }
+    const idle = SECURED_PRODUCTS.find((p) => offers[p].launched && !offers[p].open);
+    if (idle && isHealthy(sim)) {
+      offer('secured-resume', 'retail', 'good', `${SECURED[idle].title}: час повертатись`, 'Гроза минула, капіталу й готових грошей вистачає.', 'Видавати знову', 'secured.open', { product: idle, on: true });
+    }
+    const next = sim.ticks >= 4 ? nextSecured(sim) : undefined;
+    if (next) {
+      offer('secured-start', 'retail', 'good', next === 'car' ? 'Можна давати гроші на авто' : 'Можна давати гроші на житло',
+        next === 'car' ? 'Машина в заставі: не повернуть борг — продамо її. Капіталу треба менше, ніж на кредит готівкою.' : 'Найнадійніші позичальники й найменше капіталу. Але ставка застигає на роки, а вклади дорожчають.',
+        `Почати за ${describeMoney(launchCost(sim, next))}`, 'secured.open', { product: next, on: true });
+    }
+    const state = housingProgram(sim);
+    if (state && !program && offers.home.open && !sim.openCases.some((c) => c.kind === 'housing-program')) {
+      offer('program', 'retail', 'good', `«${state.title}» шукає банки`, `Банк отримує ${describePercent(programRate(sim))}, і доплата росте разом зі ставками за вкладами.`,
+        'Приєднатись до програми', 'secured.program', { on: true });
+    }
   }
   const share = fittingBondShare(sim);
   const { bondShare } = sim.state.slice<{ readonly bondShare: number }>('treasury');

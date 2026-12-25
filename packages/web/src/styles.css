@@ -652,3 +652,37 @@ details summary { min-height: 44px; display: flex; align-items: center; cursor: 
 @keyframes coins { to { stroke-dashoffset: -44; } }
 @keyframes appear { from { opacity: 0; } }
 @keyframes slide { from { transform: translateX(40px); opacity: 0; } }
+
+/* Житло й авто */
+.asset { display: block; width: 100%; max-width: 144px; }
+.asset__client { fill: var(--s1); background: var(--s1); }
+.asset__bank { fill: light-dark(#e6b04a, #a87a2a); background: light-dark(#e6b04a, #a87a2a); }
+.asset__glass { fill: light-dark(#ffffffd9, #170d18b3); }
+.asset__door { fill: light-dark(#26122a, #0f0710); }
+.asset__wheel { fill: light-dark(#26122a, #0f0710); stroke: var(--bg); stroke-width: 4; }
+.asset__line { fill: none; stroke: light-dark(#26122a80, #f5eaf480); stroke-width: 1.6; }
+.key-line .key + .key { margin-left: 12px; }
+.loan { display: grid; gap: 14px; padding-top: 20px; border-top: 1px solid var(--line); }
+.loan > header { display: grid; grid-template-columns: 144px minmax(0, 1fr); align-items: center; gap: 16px; }
+.loan header h3 { font-size: 21px; margin-bottom: 4px; }
+.scissors { display: grid; gap: 8px; }
+.scissors h4, .loan .deal h4 { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 0; font-size: 16px; font-weight: 600; }
+.scissors ul { display: grid; gap: 6px; }
+.scissors li { display: grid; grid-template-columns: 172px minmax(0, 1fr) 62px; align-items: center; gap: 10px; font-size: 15px; }
+.scissors li i { height: 14px; border-radius: 4px; background: var(--zone); }
+.scissors li s { display: block; height: 100%; border-radius: 4px; }
+.scissors li b { text-align: right; font-variant-numeric: tabular-nums; }
+.scissors__earn { background: var(--s1); }
+.scissors__cost { background: var(--s2); }
+.choice .asset { max-width: 104px; }
+@media (max-width: 460px) {
+  .loan > header { grid-template-columns: 96px minmax(0, 1fr); }
+  .scissors li { grid-template-columns: 1fr auto; }
+  .scissors li i { grid-column: 1 / -1; grid-row: 2; }
+  .choice .asset { width: 84px; margin-left: auto; }
+}
+@media (max-width: 380px) {
+  .flow__node b { font-size: 13px; letter-spacing: -.01em; white-space: nowrap; }
+  .flow__node { padding-inline: 11px 0; }
+  .flow__side--out .flow__node { padding-inline: 0 11px; }
+}

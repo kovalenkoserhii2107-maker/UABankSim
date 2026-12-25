@@ -23,9 +23,10 @@ import {
 } from '@uabanksim/core';
 import { boardState, injectionLimit } from './board.ts';
 import { depositsState } from './deposits.ts';
-import { affordableProjects, closingTrade, fittingBondShare, fittingCutoff, isHealthy, nextSite, roundTrade } from './judgement.ts';
+import { affordableProjects, closingTrade, fittingBondShare, fittingCutoff, fittingDown, isHealthy, nextSecured, nextSite, roundTrade, shouldPauseSecured } from './judgement.ts';
 import { lendingState } from './lending.ts';
 import { branchCount, networkState } from './network.ts';
+import { SECURED_PRODUCTS, securedState } from './secured.ts';
 import { clamp } from './shared.ts';
 
 /** Передає заступникам усі напрями, які зараз веде гравець. */
@@ -38,7 +39,7 @@ export function delegateEverything(sim: Pick<Simulation, 'state' | 'dispatch'>):
 export function createDeputies(): SimModule {
   return {
     id: 'deputies',
-    dependsOn: ['deposits', 'lending', 'corporate', 'treasury', 'network', 'regulator', 'board'],
+    dependsOn: ['deposits', 'lending', 'secured', 'corporate', 'treasury', 'network', 'regulator', 'board'],
     setup(ctx: SimContext) {
       let baseMarketing: number | null = null;
       const act = (type: string, params: Command['params'] = {}): boolean => ctx.dispatch({ type, params }).ok;
@@ -81,6 +82,17 @@ function runRetail(ctx: SimContext, act: Act): void {
   const target = fittingCutoff(ctx);
   act('lending.cutoff', { value: lending.cutoff + (target - lending.cutoff) * 0.25 });
   act('lending.markup', { value: macro.stress * 0.03 });
+
+  const { offers } = securedState(ctx);
+  const pause = shouldPauseSecured(ctx);
+  for (const product of SECURED_PRODUCTS) {
+    const offer = offers[product];
+    if (!offer.launched) continue;
+    if (offer.open === pause) act('secured.open', { product, on: !pause });
+    act('secured.down', { product, value: fittingDown(ctx, product) });
+  }
+  const next = ctx.calendar.isMonthStart(ctx.week) && ctx.week >= 8 ? nextSecured(ctx) : undefined;
+  if (next) act('secured.open', { product: next, on: true });
 }
 
 function runTreasury(ctx: SimContext, act: Act): void {

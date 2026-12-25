@@ -1,6 +1,6 @@
 import { ACC, RESOLVE_CASE, type Area, type CommandParams, type Simulation } from '@uabanksim/core';
 import { createSimulation, type GameOptions, type ScenarioId } from '@uabanksim/data';
-import { advise, corporateState, delegateEverything, lendingState } from '@uabanksim/modules';
+import { advise, corporateState, delegateEverything, lendingState, securedState } from '@uabanksim/modules';
 
 export const SCENARIO_IDS: readonly ScenarioId[] = ['sandbox', 'crisis-2022', 'crisis-2014', 'career'];
 
@@ -50,8 +50,8 @@ export function play(id: ScenarioId, policy: Policy, options: GameOptions & { we
 
 /** Різниця між Головною книгою та портфелями модулів, у копійках. */
 export function ledgerGap(sim: Simulation): number {
-  const retail = [ACC.loansRetailCash, ACC.loansRetailCards].reduce((total, code) => total + sim.journal.balance(code).minor, 0);
-  const cohorts = lendingState(sim).cohorts.reduce((total, c) => total + c.stage1.minor + c.stage2.minor + c.stage3.minor, 0);
+  const retail = [ACC.loansRetailCash, ACC.loansRetailCards, ACC.loansRetailCars, ACC.loansRetailHomes].reduce((total, code) => total + sim.journal.balance(code).minor, 0);
+  const cohorts = [...lendingState(sim).cohorts, ...securedState(sim).cohorts].reduce((total, c) => total + c.stage1.minor + c.stage2.minor + c.stage3.minor, 0);
   const loans = corporateState(sim).loans;
   const named = (['UAH', 'USD'] as const).map((currency) =>
     Math.abs(

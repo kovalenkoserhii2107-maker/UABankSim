@@ -162,6 +162,9 @@ export const RISK_WEIGHTS: Readonly<Record<string, number>> = {
   [ACC.loansCorporate]: 1,
   [ACC.loansRetailCash]: 1.25,
   [ACC.loansRetailCards]: 1.25,
+  // Застава полегшує вагу: квартира надійніша за машину, машина — за обіцянку.
+  [ACC.loansRetailCars]: 0.9,
+  [ACC.loansRetailHomes]: 0.5,
   [ACC.fixedAssets]: 1,
 };
 
@@ -209,7 +212,7 @@ export function buildPrudentialRatios(journal: Journal, inputs: RatioInputs, rat
   const weighted = sum(Object.entries(RISK_WEIGHTS).map(([code, weight]) => scale(at(code), weight)));
   const riskWeightedAssets = max(zero(), subtract(weighted, add(allowance, at(ACC.accumulatedDepreciation))));
 
-  const grossLoans = sum([at(ACC.loansRetailCash), at(ACC.loansRetailCards), at(ACC.loansCorporate)]);
+  const grossLoans = sum([at(ACC.loansRetailCash), at(ACC.loansRetailCards), at(ACC.loansRetailCars), at(ACC.loansRetailHomes), at(ACC.loansCorporate)]);
   const liquidAssets = sum([
     at(ACC.cashVault),
     at(ACC.nostroNbu),

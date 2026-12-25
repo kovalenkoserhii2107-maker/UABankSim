@@ -121,3 +121,11 @@
 @keyframes fall { to { transform: translate(-40px, 320px); } }
 @keyframes rain { to { transform: translate(-85px, 320px); } }
 @keyframes sway { from { transform: rotate(-2.5deg); } to { transform: rotate(2.5deg); } }
+
+/* Куплене за кредити банку */
+.buy--0 { fill: #cf4420; } .buy--1 { fill: #2f6f9f; }
+.bow { fill: #ffd46b; }
+.bow-knot { fill: #d98a1f; }
+.flats { fill: light-dark(#f7f1ea, #7a6a86); }
+.flats-roof { fill: #8d3f80; }
+.flats-sign { fill: #6d2262; }

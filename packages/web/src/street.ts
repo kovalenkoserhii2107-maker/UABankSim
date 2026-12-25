@@ -8,7 +8,7 @@
 
 import { toMln, type Simulation } from '@uabanksim/core';
 import { createSimulation, type ScenarioId } from '@uabanksim/data';
-import { depositsState, isShaky, networkState, projectsState, regulatorState, rivalDepositRate, rivalInfo, rivalsState, uptime, type RivalId } from '@uabanksim/modules';
+import { depositsState, isShaky, networkState, projectsState, regulatorState, rivalDepositRate, rivalInfo, rivalsState, securedPortfolio, securedState, uptime, type RivalId } from '@uabanksim/modules';
 import { vitals, type VitalId } from './health.ts';
 import { signOf } from './rivals.ts';
 import { decimal, percent, esc, type Tone } from './text.ts';
@@ -43,8 +43,21 @@ export interface Scene {
   readonly powered: boolean;
   /** Після 24 лютого 2022 року вхід прикривають мішки з піском. */
   readonly war: boolean;
+  /** Чи дає банк на авто: біля тротуару стоїть нове, з бантом. */
+  readonly cars: number;
+  /** Поверхи новобудови, куплені іпотекою банку; 0 — її немає. */
+  readonly flats: number;
   readonly neighbours: readonly Neighbour[];
 }
+
+const carsParked = (sim: Simulation): number => {
+  const debt = toMln(securedPortfolio(sim, 'car'));
+  return debt > 250 ? 2 : debt > 0 || securedState(sim).offers.car.open ? 1 : 0;
+};
+const flatsBuilt = (sim: Simulation): number => {
+  const debt = toMln(securedPortfolio(sim, 'home'));
+  return debt > 0 || securedState(sim).offers.home.open ? 2 + [30, 90, 200, 400, 800].filter((step) => debt >= step).length : 0;
+};
 
 export function readScene(sim: Simulation): Scene {
   const tone = new Map(vitals(sim).map((v) => [v.id, v] as const));
@@ -67,6 +80,8 @@ export function readScene(sim: Simulation): Scene {
     blackout: sim.macro.blackout > 0.1,
     powered: uptime(sim) >= 1,
     war: year > 2022 || (year === 2022 && (month > 2 || (month === 2 && weekOfMonth === 4))),
+    cars: carsParked(sim),
+    flats: flatsBuilt(sim),
     neighbours: rivalsState(sim).rivals.map((r) => ({
       id: r.id,
       state: r.yours ? 'yours' : r.closedWeek !== null ? 'closed' : isShaky(r) ? 'shaky' : 'open',
@@ -255,6 +270,21 @@ function regulator(s: Scene): string {
   }`);
 }
 
+/** Нове авто з бантом: його щойно купили в кредит. */
+function newCar(x: number, paint: number): string {
+  return `<g transform="translate(${x} ${GROUND + 26})"><path class="buy buy--${paint}" d="M0 -6v-12c0-5 4-7 10-8l12-13c2-2 4-3 7-3h27c4 0 6 1 9 4l11 12c9 1 13 4 13 10v10z"/><path class="car-glass" d="M17 -27l9-9h13v9zM43 -36h12l9 9h-21z"/><path class="bow" d="M41 -42l-13 -8v13zM41 -42l13 -8v13z"/><circle class="bow-knot" cx="41" cy="-42" r="3.4"/><circle class="wheel" cx="20" cy="-5" r="8"/><circle class="wheel" cx="68" cy="-5" r="8"/></g>`;
+}
+
+const parked = (s: Scene): string => (s.cars === 0 ? '' : hot('secured', 'Авто, куплені за ваші кредити', `${newCar(128, 0)}${s.cars > 1 ? newCar(22, 1) : ''}`));
+
+/** Новобудова росте разом із портфелем іпотеки. */
+function newHomes(s: Scene): string {
+  if (s.flats === 0) return '';
+  const [x, w, floor] = [736, 78, 21];
+  const top = GROUND - s.flats * floor - 6;
+  return hot('secured', 'Житло, куплене за вашу іпотеку', `${rect('flats', x, top, w, GROUND - top)}${times(s.flats * 4, (i) => rect(!s.blackout && noise(i + 200) > 0.35 ? 'lit' : 'pane', x + 7 + (i % 4) * 17, top + 9 + Math.floor(i / 4) * floor, 11, 12, 1))}${rect('flats-roof', x - 3, top - 4, w + 6, 6, 1)}${rect('flats-sign', x + 5, top - 21, w - 10, 17, 2)}<text class="shop-word" x="${x + w / 2}" y="${top - 9}" text-anchor="middle">ОСЕЛЯ</text>`);
+}
+
 function crane(s: Scene): string {
   if (!s.building) return '';
   const x = 868;
@@ -273,8 +303,8 @@ function fall(s: Scene): string {
 export function street(s: Scene, className = ''): string {
   const season = seasonOf(s.month);
   const classes = ['street', `street--${s.sky}`, s.blackout ? 'street--dark' : '', className].filter(Boolean).join(' ');
-  return `<svg class="${classes}" viewBox="0 0 ${WIDTH} ${HEIGHT}" preserveAspectRatio="xMidYMax slice" aria-hidden="true">${sky(s)}${town(s)}${crane(s)}${rect(`ground ground--${season}`, 0, GROUND, WIDTH, HEIGHT - GROUND)}${rect('road', 0, GROUND + 32, WIDTH, HEIGHT - GROUND - 32)}
-    ${tree(288, 1.1, season)}${tree(894, 1.2, season)}${tree(96, 1, season)}${tree(1116, 1.05, season)}${exchange(s)}${bankHouse(s)}${atm(s)}${regulator(s)}${crowd(s, CENTER + 92)}${fall(s)}</svg>`;
+  return `<svg class="${classes}" viewBox="0 0 ${WIDTH} ${HEIGHT}" preserveAspectRatio="xMidYMax slice" aria-hidden="true">${sky(s)}${town(s)}${newHomes(s)}${crane(s)}${rect(`ground ground--${season}`, 0, GROUND, WIDTH, HEIGHT - GROUND)}${rect('road', 0, GROUND + 32, WIDTH, HEIGHT - GROUND - 32)}
+    ${tree(288, 1.1, season)}${tree(894, 1.2, season)}${tree(96, 1, season)}${tree(1116, 1.05, season)}${exchange(s)}${bankHouse(s)}${atm(s)}${regulator(s)}${parked(s)}${crowd(s, CENTER + 92)}${fall(s)}</svg>`;
 }
 
 const MONTHS = ['Січень', 'Лютий', 'Березень', 'Квітень', 'Травень', 'Червень', 'Липень', 'Серпень', 'Вересень', 'Жовтень', 'Листопад', 'Грудень'];
@@ -290,6 +320,7 @@ export function caption(s: Scene): string {
     s.blackout ? (s.powered ? 'У місті темно, а у вас світло.' : 'Світла немає.') : '',
     ...s.neighbours.filter((n) => n.news).map((n) => `${rivalInfo(n.id).title}: двері зачинено.`),
     ...s.neighbours.filter((n) => n.promo !== null).map((n) => `${rivalInfo(n.id).title} заманює вкладників: ${n.promo}.`),
+    s.flats > 0 && s.cars > 0 ? 'За ваші кредити купують авто й квартири.' : s.flats > 0 ? 'Поруч росте будинок, куплений за вашу іпотеку.' : s.cars > 0 ? 'Біля тротуару — авто, куплені за ваші кредити.' : '',
     s.building ? 'За рогом працює кран: щось будується.' : '',
   ].filter(Boolean);
   return `${MONTHS[s.month - 1] ?? ''}: ${weather}, ${queue}. ${rest.join(' ')}`.trim();

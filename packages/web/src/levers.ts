@@ -8,6 +8,7 @@
 import { mln, money, scale, subtract, toMln, type Area, type Command, type CommandParams, type Simulation } from '@uabanksim/core';
 import {
   ORIGINATION_COST,
+  SECURED,
   RETAIL_LGD,
   accountingState,
   approvalRate,
@@ -24,7 +25,16 @@ import {
   newLoanPd,
   stressMultiplier,
   treasuryState,
+  crisisLoss,
+  expectedSecured,
+  fittingDown,
+  securedMargin,
+  securedPd,
+  securedRate,
+  securedState,
+  type SecuredProduct,
 } from '@uabanksim/modules';
+import { asset } from './collateral.ts';
 import { esc, mlnUah, percent, uah } from './text.ts';
 
 export interface Lever {
@@ -55,7 +65,42 @@ function loanEffect(sim: Simulation, cutoff: number, markup: number): string {
   }`;
 }
 
+const pledgeRisk = (sim: Simulation, id: SecuredProduct, down: number, markup: number): number => Math.min(0.9, securedPd(sim, id, down, markup) * stressMultiplier(sim.macro.stress));
+const weekly = (sim: Simulation, id: SecuredProduct, down: number, markup: number): string => {
+  const { own, program } = expectedSecured(sim, id, down, markup);
+  return mlnUah(own + program);
+};
+
+function securedEffect(sim: Simulation, id: SecuredProduct, down: number, markup: number): string {
+  const margin = securedMargin(sim, id, down, markup);
+  return `Видача ≈ ${weekly(sim, id, down, markup)} на тиждень під ${percent(securedRate(sim, id, markup))}, не повернуть ≈ ${percent(pledgeRisk(sim, id, down, markup))} за рік. ${
+    margin > 0 ? `Після вкладників і втрат лишається ≈ ${percent(margin)} річних.` : `Такий кредит збитковий: ${percent(margin)} річних.`
+  }`;
+}
+
+const SECURED_LEVERS: readonly Lever[] = (['car', 'home'] as const).flatMap((id): readonly Lever[] => [
+  {
+    id: `down-${id}`, area: 'retail', title: 'Перший внесок', command: 'secured.down',
+    params: (value) => ({ product: id, value }),
+    range: () => [0.05, 0.7, 0.05],
+    ends: ['беруть охоче', 'надійніше'],
+    value: (sim) => securedState(sim).offers[id].down,
+    format: (v) => `внесок ${percent(v, 0)}`,
+    effect: (sim, v) => securedEffect(sim, id, v, securedState(sim).offers[id].markup),
+  },
+  {
+    id: `markup-${id}`, area: 'retail', title: 'Ставка новим клієнтам', command: 'secured.markup',
+    params: (value) => ({ product: id, value }),
+    range: () => [-0.06, 0.1, 0.005],
+    ends: ['дешевше за ринок', 'дорожче'],
+    value: (sim) => securedState(sim).offers[id].markup,
+    format: (v) => (Math.abs(v) < 0.0005 ? 'на рівні ринку' : `${v > 0 ? '+' : '−'}${percent(Math.abs(v))} до ринку`),
+    effect: (sim, v) => securedEffect(sim, id, securedState(sim).offers[id].down, v),
+  },
+]);
+
 export const LEVERS: readonly Lever[] = [
+  ...SECURED_LEVERS,
   {
     id: 'rate-uah', area: 'retail', title: 'Ставка за вкладами у гривні', command: 'deposits.rate',
     params: (rate) => ({ currency: 'UAH', rate }),
@@ -152,6 +197,8 @@ export const leverById = (id: string): Lever | undefined => LEVERS.find((l) => l
 // --- Готові варіанти ---------------------------------------------------------------
 
 interface Choice {
+  /** Малюнок варіанта; без нього — позичальники або монети. */
+  readonly picture?: string;
   readonly label: string;
   readonly command: Command;
   /** Значення, за яким видно, що цей варіант обрано. */
@@ -203,7 +250,31 @@ const loanFacts = (sim: Simulation, cutoff: number, markup: number): Choice['fac
 /** Гроші клієнтів, від яких рахують запас. */
 const bufferBase = (sim: Simulation): number => Math.max(100, toMln(sim.balanceSheet().totalLiabilities));
 
+function downChoices(id: SecuredProduct, options: readonly (readonly [label: string, down: number])[]): ChoiceSet {
+  return {
+    question: id === 'car' ? 'Скільки клієнт платить за авто сам?' : 'Скільки клієнт платить за житло сам?', near: 0.03,
+    list: (sim) =>
+      options.map(([label, down]) => {
+        const { markup } = securedState(sim).offers[id];
+        const margin = securedMargin(sim, id, down, markup);
+        return {
+          label, value: down, picture: asset(id, down), command: { type: 'secured.down', params: { product: id, value: down } },
+          facts: [
+            ['За тиждень', weekly(sim, id, down, markup)],
+            ['Не повернуть', `${percent(pledgeRisk(sim, id, down, markup))} за рік`],
+            ['Втрата в кризу', `${percent(crisisLoss(id, down), 0)} боргу`],
+            [margin > 0 ? 'Заробимо' : 'Втратимо', `${percent(Math.abs(margin))} за рік`],
+          ],
+        };
+      }),
+    current: (sim) => securedState(sim).offers[id].down,
+    advised: (sim) => fittingDown(sim, id),
+  };
+}
+
 const CHOICES: Readonly<Record<string, ChoiceSet>> = {
+  'down-car': downChoices('car', [['Десяту частину', 0.1], ['Чверть', SECURED.car.down], ['Майже половину', 0.45]]),
+  'down-home': downChoices('home', [['Десяту частину', 0.1], ['Третину', SECURED.home.down], ['Половину', 0.5]]),
   'rate-uah': {
     question: 'Скільки платити за вклади в гривні?', near: 0.001,
     list: depositChoices('UAH', [['Ощадно', 0.88], ['Як у всіх', 1], ['Щедро', 1.15]]),
@@ -303,12 +374,18 @@ export function choiceHtml(sim: Simulation, id: string): string {
   const cards = list
     .map(
       (c, i) => `<button type="button" id="choice-${id}-${i}" class="choice" aria-pressed="${c === chosen}" data-command="${c.command.type}" data-params="${esc(JSON.stringify(c.command.params))}"${locked ? ' disabled' : ''}>
-        <b>${esc(c.label)}</b>${c.risk === undefined ? coins(c.value === 0 ? 0 : 1 + i * 2) : borrowers(c.risk)}${c === advised ? '<em>радить фахівець</em>' : ''}<dl>${c.facts.map(([l, v]) => `<div><dt>${esc(l)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl></button>`,
+        <b>${esc(c.label)}</b>${c.picture ?? (c.risk === undefined ? coins(c.value === 0 ? 0 : 1 + i * 2) : borrowers(c.risk))}${c === advised ? '<em>радить фахівець</em>' : ''}<dl>${c.facts.map(([l, v]) => `<div><dt>${esc(l)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl></button>`,
     )
     .join('');
   const now = lever.format(lever.value(sim));
   return `<div class="ask"><h3>${esc(set.question)}</h3><div class="choices choices--${list.length}">${cards}</div>
     <details id="exact-${id}"><summary>${chosen ? `Точніше: ${esc(now)}` : `Задано вручну: ${esc(now)}`}</summary>${sliderHtml(sim, lever, locked)}</details></div>`;
+}
+
+/** Лише повзунок, без готових варіантів. */
+export function leverHtml(sim: Simulation, id: string): string {
+  const lever = leverById(id);
+  return lever ? sliderHtml(sim, lever, sim.state.isDeputised(lever.area) || !sim.state.isAlive) : '';
 }
 
 function sliderHtml(sim: Simulation, lever: Lever, locked: boolean): string {

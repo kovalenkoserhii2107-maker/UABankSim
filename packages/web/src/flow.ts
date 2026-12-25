@@ -7,13 +7,13 @@
  */
 
 import { ACC, toMln, type Money, type Simulation } from '@uabanksim/core';
-import { corporateState, depositsState, inUah, lendingState, loanAllowance, refinancingRate, treasuryState } from '@uabanksim/modules';
+import { corporateState, depositsState, inUah, lendingState, loanAllowance, refinancingRate, securedAllowance, securedNpl, securedPortfolio, securedYield, treasuryState } from '@uabanksim/modules';
 import type { IconName } from './icons.ts';
 import { esc, percent } from './text.ts';
 
 export type NodeId =
   | 'accounts' | 'term' | 'usd' | 'firms' | 'debts' | 'capital'
-  | 'retail' | 'corporate' | 'nbu' | 'bonds' | 'foreign' | 'cash' | 'premises';
+  | 'retail' | 'secured' | 'corporate' | 'nbu' | 'bonds' | 'foreign' | 'cash' | 'premises';
 
 /** Чиї це гроші: люди, бізнес, банк, держава й інші банки. Колір — за власником. */
 type Owner = 'people' | 'firms' | 'own' | 'state';
@@ -68,13 +68,16 @@ export function readFlow(sim: Simulation): Flow {
   const retailGross = uah(ACC.loansRetailCash) + uah(ACC.loansRetailCards);
   const retailBad = retailCohorts.reduce((a, c) => a + toMln(c.stage3), 0);
 
-  const retail = Math.max(0, retailGross - (allowance - corporateAllowance));
+  const pledged = toMln(securedPortfolio(sim));
+  const pledgedAllowance = Math.min(allowance - corporateAllowance, toMln(securedAllowance(sim)));
+  const secured = Math.max(0, pledged - pledgedAllowance);
+  const retail = Math.max(0, retailGross - (allowance - corporateAllowance - pledgedAllowance));
   const corporate = Math.max(0, corporateGross - corporateAllowance);
   const nbu = uah(ACC.nbuCertificates);
   const bonds = uah(ACC.governmentBonds);
   const foreign = fromUsd(ACC.nostroBanks);
   const cash = uah(ACC.cashVault) + uah(ACC.nostroNbu) + uah(ACC.mandatoryReserves);
-  const premises = Math.max(0, toMln(sheet.totalAssets) - retail - corporate - nbu - bonds - foreign - cash);
+  const premises = Math.max(0, toMln(sheet.totalAssets) - retail - secured - corporate - nbu - bonds - foreign - cash);
 
   return {
     from: [
@@ -87,6 +90,7 @@ export function readFlow(sim: Simulation): Flow {
     ],
     to: [
       { id: 'retail', title: 'Кредити людям', icon: 'people', owner: 'people', value: retail, rate: average(performing), bad: retailGross > 0 ? retailBad / retailGross : 0 },
+      { id: 'secured', title: 'Житло й авто', icon: 'home', owner: 'people', value: secured, rate: securedYield(sim), bad: pledged > 0 ? toMln(securedNpl(sim)) / pledged : 0 },
       { id: 'corporate', title: 'Кредити бізнесу', icon: 'business', owner: 'firms', value: corporate, rate: average(loans.filter((l) => l.stage < 3).map((l) => ({ amount: gross(l.principal), rate: l.rate }))), bad: corporateGross > 0 ? loans.filter((l) => l.stage === 3).reduce((a, l) => a + gross(l.principal), 0) / corporateGross : 0 },
       { id: 'nbu', title: 'Сертифікати НБУ', icon: 'bank', owner: 'state', value: nbu, rate: macro.certificateRate },
       { id: 'bonds', title: 'ОВДП', icon: 'bond', owner: 'state', value: bonds, rate: average(treasuryState(sim).bonds.map((b) => ({ amount: b.nominal.minor, rate: b.yield }))) },
