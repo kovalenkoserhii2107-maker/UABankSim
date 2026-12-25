@@ -31,6 +31,12 @@ const LOOKS = {
   member2: { skin: '#e7b48e', hair: '#3a2722', cut: 'bald', coat: '#33303f', back: '#d9dfeb', extra: 'beard', collar: 'tie' },
   member3: { skin: '#f3c9a8', hair: '#7a3f22', cut: 'long', coat: '#2f6f9f', back: '#cfe6f2', extra: 'earrings', collar: 'open' },
   member4: { skin: '#f0c6a6', hair: '#4a3a34', cut: 'curly', coat: '#3e8a6b', back: '#d6ecd2', extra: 'glasses', collar: 'tie' },
+  bossKasa: { skin: '#f0c6a6', hair: '#a9a0ab', cut: 'bun', coat: '#1f4f8f', back: '#c9dcf2', extra: 'glasses', collar: 'open' },
+  bossAlpen: { skin: '#f7d8bf', hair: '#d9b36a', cut: 'short', coat: '#0b6270', back: '#c5ebe6', extra: 'glasses', collar: 'tie' },
+  bossForsazh: { skin: '#e7b48e', hair: '#2f2422', cut: 'curly', coat: '#cf4420', back: '#ffd9b8', extra: 'shades', collar: 'open' },
+  bossPixel: { skin: '#f3c9a8', hair: '#4a2c20', cut: 'short', coat: '#33303f', back: '#d3cff0', extra: 'headset', collar: 'open' },
+  bossChumak: { skin: '#e7b48e', hair: '#6d6470', cut: 'bald', coat: '#4b7d2a', back: '#e3ecc4', extra: 'moustache', collar: 'open' },
+  bossPromin: { skin: '#f0c6a6', hair: '#3a2722', cut: 'short', coat: '#14101a', back: '#f2cf8c', extra: 'beard', collar: 'tie' },
 } as const satisfies Readonly<Record<string, Look>>;
 export type Person = keyof typeof LOOKS;
 
@@ -70,7 +76,7 @@ export function portrait(who: Person, mood: Tone = 'plain', className = ''): str
 }
 
 const SENDERS: Readonly<Record<string, Person>> = {
-  smear: 'press', cyber: 'guard', fraud: 'calls', sponsorship: 'press', poaching: 'network', 'rival-collapse': 'fund', invasion: 'guard',
+  smear: 'press', cyber: 'guard', fraud: 'calls', sponsorship: 'press', poaching: 'network', 'rival-collapse': 'fund', 'rival-promo': 'press', invasion: 'guard',
   inspection: 'inspector', promotion: 'board', restructuring: 'risk', 'credit-committee': 'corporate', 'directed-loan': 'insider', payroll: 'corporate', dividends: 'board',
 };
 export const sender = (kind: string): Person => SENDERS[kind] ?? 'board';

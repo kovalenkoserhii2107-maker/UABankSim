@@ -8,6 +8,8 @@ import {
   WITHOUT_HUB,
   atPrices,
   branchCount,
+  elbowRoom,
+  livingRivals,
   networkState,
   projectCost,
   projectsState,
@@ -18,6 +20,7 @@ import {
 import { CITIES, MAP_HEIGHT, MAP_WIDTH, cityAt, REGION_ANCHORS, REGION_PATHS, RIVER_PATH } from '../geography.ts';
 import { icon, projectIcon } from '../icons.ts';
 import { choiceHtml } from '../levers.ts';
+import { condition, logo, shortOf } from '../rivals.ts';
 import { badge, decimal, esc, percent, plural, uah, weeksText } from '../text.ts';
 import { areaBar, commandButton, section } from './common.ts';
 
@@ -82,7 +85,7 @@ export function map(sim: Simulation, chosen: RegionId): string {
     const [left, top] = REGION_ANCHORS[r.id];
     const own = branchesIn(sim, r.id);
     const sites = building.filter((b) => b.region === r.id).length;
-    return `<button type="button" class="pin" id="region-${r.id}" data-do="region" data-value="${r.id}" aria-pressed="${r.id === chosen}" style="left:${(left * 100).toFixed(1)}%;top:${(top * 100).toFixed(1)}%"><b>${esc(r.title)}</b><span>${icon('bank')}${own}${sites > 0 ? `<i>+${sites}</i>` : ''}</span><span class="sr">, охоплення: ${LEVELS[coverage(sim, r)] ?? ''}${sites > 0 ? `, будується ${sites}` : ''}</span></button>`;
+    return `<button type="button" class="pin" id="region-${r.id}" data-do="region" data-value="${r.id}" aria-pressed="${r.id === chosen}" style="left:${(left * 100).toFixed(1)}%;top:${(top * 100).toFixed(1)}%"><b>${esc(r.title)}</b><span>${icon('bank')}${own}${sites > 0 ? `<i>+${sites}</i>` : ''}</span><span class="pin__rivals">${livingRivals(sim).filter((x) => x.branches[r.id] > 0).map((x) => logo(x.id)).join('')}</span><span class="sr">, охоплення: ${LEVELS[coverage(sim, r)] ?? ''}${sites > 0 ? `, будується ${sites}` : ''}</span></button>`;
   }).join('');
   const light =
     sim.macro.blackout > 0
@@ -114,7 +117,21 @@ function regionPanel(sim: Simulation, id: RegionId): string {
       <div class="stepper">${commandButton(sim, '−', 'network.close', params, { name: `Закрити: ${t.title}, ${region.title}` })}<b>${branches[id][t.id]}</b>${commandButton(sim, '+', 'network.open', params, { name: `Відкрити: ${t.title}, ${region.title}` })}</div></li>`;
   }).join('');
   return `<section class="region-panel" id="region-panel" aria-labelledby="region-title"><h2 id="region-title">${esc(region.title)} ${badge('plain', `охоплення: ${LEVELS[coverage(sim, region)] ?? ''}`)}</h2>
-    <p class="hint">Попит ${region.weight > 1.02 ? 'вищий за середній' : region.weight < 0.98 ? 'нижчий за середній' : 'середній'}.${branches[id].hub === 0 ? ` Без дирекції — не більше ${WITHOUT_HUB} точок.` : ''}</p><ul class="sites">${rows}</ul></section>`;
+    <p class="hint">Попит ${region.weight > 1.02 ? 'вищий за середній' : region.weight < 0.98 ? 'нижчий за середній' : 'середній'}.${branches[id].hub === 0 ? ` Без дирекції — не більше ${WITHOUT_HUB} точок.` : ''}</p><ul class="sites">${rows}</ul>${neighbours(sim, id)}</section>`;
+}
+
+/** Хто ще працює в області й чи не затісно. */
+function neighbours(sim: Simulation, id: RegionId): string {
+  const here = livingRivals(sim).filter((r) => r.branches[id] > 0).sort((a, b) => b.branches[id] - a.branches[id]);
+  const room = elbowRoom(sim, id);
+  const change = (room - 1) * 100;
+  const word =
+    change > 4 ? `Конкурентів тут поменшало: ваші відділення приводять на ${Math.round(change)}% більше людей.`
+    : change < -4 ? `Конкурентів тут побільшало: ваші відділення приводять на ${Math.round(-change)}% менше людей.`
+    : 'Конкуренція така сама, як тоді, коли ви прийняли банк.';
+  return `<h3>Конкуренти поруч</h3><p class="hint">${word}</p><ul class="near">${here
+    .map((r) => `<li><button type="button" id="near-${r.id}" data-do="sheet" data-value="rival-${r.id}">${logo(r.id)}<b>${esc(shortOf(r.id))}</b><span>${plural(r.branches[id], 'відділення', 'відділення', 'відділень')}</span>${condition(r).tone === 'bad' ? badge('bad', condition(r).word) : ''}</button></li>`)
+    .join('')}</ul>`;
 }
 
 function projects(sim: Simulation): string {

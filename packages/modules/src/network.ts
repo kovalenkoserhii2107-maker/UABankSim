@@ -27,7 +27,8 @@ import {
   type SimView,
 } from '@uabanksim/core';
 import { hasProject } from './projects.ts';
-import { BankEvents, atPrices, clamp, raiseCash, spendable, type BranchesLostEvent } from './shared.ts';
+import { elbowRoom } from './rivals.ts';
+import { BankEvents, atPrices, clamp, raiseCash, spendable, type BranchesGainedEvent, type BranchesLostEvent } from './shared.ts';
 
 export type RegionId = 'kyiv' | 'west' | 'south' | 'center' | 'north' | 'east';
 export type BranchType = 'hub' | 'full' | 'universal' | 'kiosk';
@@ -104,11 +105,11 @@ const LIFETIME_MONTHS = 84;
 
 export const networkState = (view: Pick<SimView, 'state'>): NetworkState => view.state.slice<NetworkState>(SLICE);
 
-function total(view: Pick<SimView, 'state'>, measure: (type: BranchTypeDefinition, region: number) => number): number {
+function total(view: Pick<SimView, 'state'>, measure: (type: BranchTypeDefinition, weight: number, region: RegionId) => number): number {
   const { branches } = networkState(view);
   let result = 0;
   for (const region of REGIONS) {
-    for (const type of BRANCH_TYPES) result += branches[region.id][type.id] * measure(type, region.weight);
+    for (const type of BRANCH_TYPES) result += branches[region.id][type.id] * measure(type, region.weight, region.id);
   }
   return result;
 }
@@ -125,7 +126,8 @@ export function uptime(view: Pick<SimView, 'state' | 'macro'>): number {
 }
 
 export function retailPoints(view: Pick<SimView, 'state' | 'macro'>): number {
-  return total(view, (type, weight) => type.points * weight) * uptime(view) * (0.75 + networkState(view).staffQuality * 0.5);
+  // Де сусідів побільшало, те саме відділення приводить менше людей.
+  return total(view, (type, weight, region) => type.points * weight * elbowRoom(view, region)) * uptime(view) * (0.75 + networkState(view).staffQuality * 0.5);
 }
 
 export function businessPoints(view: Pick<SimView, 'state' | 'macro'>): number {
@@ -242,6 +244,12 @@ export function createNetwork(config: NetworkConfig): SimModule {
 
       ctx.bus.on(CoreEvents.monthEnd, () => closeMonth(ctx, state, config), { priority: PRIORITY.accrual });
 
+      ctx.bus.on<BranchesGainedEvent>(BankEvents.branchesGained, ({ region, branch, count, price }) => {
+        raiseCash(ctx, price);
+        ctx.post('Придбання відділень закритого банку', debit(ACC.fixedAssets, price), credit(ACC.nostroNbu, price));
+        state.branches[region as RegionId][branch as BranchType] += count;
+        ctx.log(`Відділення закритого банку тепер ваші: ${count}, ${REGIONS.find((r) => r.id === region)?.title ?? ''}`, 'success');
+      });
       ctx.bus.on<BranchesLostEvent>(BankEvents.branchesLost, ({ region, share }) => {
         let lost = 0;
         for (const type of BRANCH_TYPES) {

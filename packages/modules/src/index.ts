@@ -13,6 +13,7 @@ export * from './lending.ts';
 export * from './network.ts';
 export * from './projects.ts';
 export * from './regulator.ts';
+export * from './rivals.ts';
 export * from './shared.ts';
 export * from './shocks.ts';
 export * from './treasury.ts';

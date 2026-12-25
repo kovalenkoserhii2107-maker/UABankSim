@@ -7,6 +7,7 @@
 
 import { ACC, add, convert, toMln, type JournalEntry, type LogRecord, type Simulation } from '@uabanksim/core';
 import {
+  MODEL_VERSION,
   SCENARIOS,
   createSimulation,
   replayGame,
@@ -15,7 +16,7 @@ import {
   type ScenarioDefinition,
   type ScenarioId,
 } from '@uabanksim/data';
-import { boardState, delegateEverything, depositsState, valueCreated } from '@uabanksim/modules';
+import { boardState, delegateEverything, depositsState, householdFunds, rivalsState, valueCreated } from '@uabanksim/modules';
 import { flowValues, type NodeId } from './flow.ts';
 
 export interface Sample {
@@ -34,6 +35,8 @@ export interface Sample {
   readonly panic: number;
   readonly attention: number;
   readonly stress: number;
+  /** Гроші людей у кожному банку, млн грн: «own» — ваш. */
+  readonly market: Readonly<Partial<Record<string, number>>>;
 }
 
 export interface Session {
@@ -77,6 +80,7 @@ function sample(sim: Simulation): Sample {
     panic,
     attention: sim.state.regulatorAttention,
     stress: sim.macro.stress,
+    market: { own: householdFunds(sim), ...Object.fromEntries(rivalsState(sim).rivals.map((r) => [r.id, r.closedWeek === null ? r.deposits : 0])) },
   };
 }
 
@@ -145,6 +149,9 @@ export function readSave(): SavedGame | null {
     return null;
   }
 }
+
+/** Чи можна відтворити збереження за нинішніми правилами. */
+export const isPlayable = (saved: SavedGame): boolean => saved.version === MODEL_VERSION && saved.scenario in SCENARIOS;
 
 export function writeSave(session: Session): void {
   try {

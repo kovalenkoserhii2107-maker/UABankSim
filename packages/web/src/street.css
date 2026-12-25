@@ -6,7 +6,10 @@
 .street--warn { --s-sky1: light-dark(#c5cfdd, #23223c); --s-sky2: light-dark(#ece6ec, #4b3553); --s-cloud: light-dark(#f2f2f7, #4d4562); }
 .street--bad { --s-sky1: light-dark(#7e89a3, #15162a); --s-sky2: light-dark(#b9bccb, #362b43); --s-far: light-dark(#a3a7bd, #282239); --s-cloud: light-dark(#5f6880, #2c2a41); }
 .street--dark { --s-sky1: light-dark(#4a4a70, #0d0d1d); --s-sky2: light-dark(#a98299, #2b1f35); --s-far: light-dark(#6d6488, #1c172b); --s-cloud: light-dark(#6c6687, #26223a); --s-pane: light-dark(#454466, #171428); }
-.street--main { height: clamp(190px, 21vw, 272px); }
+.outside__view { overflow-x: auto; scrollbar-width: none; }
+.street--main { min-width: 760px; height: clamp(190px, 21vw, 272px); }
+.outside__swipe { display: none; }
+@media (max-width: 760px) { .outside__swipe { display: inline; } }
 .street--card { height: 140px; pointer-events: none; }
 .scenario .street { width: calc(100% + 36px); margin: -18px -18px 4px; }
 .then-now .street { border-radius: 10px; }
@@ -85,6 +88,14 @@
 .hot:hover, .crane:hover { opacity: .82; }
 .walk { transform: translateX(300px); }
 .walk, .flakes, .rain, .leaf { pointer-events: none; }
+
+/* Сусіди */
+.shop { fill: light-dark(#fbf1e4, #54465e); }
+.shop-word { fill: #fff; font-size: 9.5px; }
+.poster { fill: #fff3c9; stroke: #cf4420; stroke-width: 1.5; }
+.poster-word { fill: #a92d10; font-size: 13px; }
+.post { stroke: light-dark(#6a5470, #bfa9c0); stroke-width: 3; }
+.planks { fill: none; stroke: light-dark(#a5774a, #7a5638); stroke-width: 6; }
 
 /* Рух не починається наново, коли екран перемальовують: фазу задає --now. */
 @media (prefers-reduced-motion: no-preference) {

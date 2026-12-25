@@ -29,6 +29,7 @@ import {
   createNetwork,
   createProjects,
   createRegulator,
+  createRivals,
   createShocks,
   createTerm,
   createTreasury,
@@ -261,6 +262,7 @@ export function buildModules(scenario: ScenarioDefinition): SimModule[] {
     createFoundation(scenario),
     createNetwork(scenario.network),
     createProjects(scenario.projects),
+    createRivals(),
     createRegulator(),
     createDeposits(scenario.deposits),
     createLending(scenario.lending),
@@ -306,7 +308,7 @@ export function createSimulation(id: ScenarioId, options: GameOptions = {}): Sim
  * Версія ігрової моделі. Збереження — це список рішень, і відтворити його можна
  * лише тими самими правилами: змінили економіку — підніміть номер.
  */
-export const MODEL_VERSION = 2;
+export const MODEL_VERSION = 3;
 
 export interface SavedGame {
   readonly version: number;

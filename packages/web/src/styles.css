@@ -433,13 +433,85 @@ details summary { min-height: 44px; display: flex; align-items: center; cursor: 
   .bar__track b { top: 0; bottom: 0; }
 }
 
+/* Знаки банків. Колір лише прикрашає: поруч завжди знак і назва. */
+.brand--own { --brand: #7b2a6f; fill: var(--brand); }
+.brand--kasa { --brand: #2262b0; fill: var(--brand); }
+.brand--alpen { --brand: #0b7f8f; fill: var(--brand); }
+.brand--forsazh { --brand: #cf4420; fill: var(--brand); }
+.brand--pixel { --brand: light-dark(#3c3a52, #5d5a7c); fill: var(--brand); }
+.brand--chumak { --brand: #4b7d2a; fill: var(--brand); }
+.brand--promin { --brand: #a87400; fill: var(--brand); }
+.brand--closed { fill: #6d6470; }
+.logo { display: block; width: 24px; height: 24px; flex: none; }
+
+/* Ринок */
+.city__title { margin-bottom: 12px; }
+.city { display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); gap: 4px; align-items: end; padding: 16px 12px 12px; border-radius: 14px; background: linear-gradient(light-dark(#d8ecf6, #1f2347), light-dark(#fdeef3, #3c2645) 70%, var(--zone) 70%); }
+.city button { display: grid; justify-items: center; align-content: end; width: 100%; height: 100%; padding: 6px 2px; border: 0; border-radius: 10px; background: none; line-height: 1.25; }
+.city button:hover, .city__own button { background: light-dark(#ffffff99, #ffffff14); }
+.city b { font: 600 15px/1.3 var(--display); }
+.city span:not(.sr) { font-size: 14px; font-variant-numeric: tabular-nums; }
+.city em, .prices em { font-size: 13px; font-style: normal; font-weight: 600; }
+.up { color: var(--good); }
+.down { color: var(--bad); }
+.city + .hint { margin-top: 8px; }
+.bank-tower { --s-lit: light-dark(#ffe3a1, #ffd071); --s-pane: #00000040; width: min(100%, 108px); fill: none; }
+.bank-tower__wall, .bank-tower__sign { fill: var(--brand); }
+.bank-tower__roof { fill: var(--brand); filter: brightness(.75); }
+.bank-tower__sign { filter: brightness(.75); }
+.bank-tower__street { fill: light-dark(#8d8296, #28212f); }
+.bank-tower__flag { fill: #b8407f; }
+.bank-tower--closed { --brand: #6d6470; opacity: .75; }
+.prices { display: grid; gap: 8px; }
+.prices li { display: grid; grid-template-columns: 24px 5em minmax(0, 1fr) 4.2em; align-items: center; gap: 10px; }
+.prices i { position: relative; height: 16px; }
+.prices i::after { content: ''; position: absolute; left: var(--average); top: -5px; bottom: -5px; width: 2px; background: var(--ink); }
+.prices s, .where s { display: block; height: 100%; border-radius: 0 4px 4px 0; background: var(--state); }
+.prices__own { font-weight: 600; }
+.prices__own s { background: var(--s1); }
+.prices b { text-align: right; font-variant-numeric: tabular-nums; line-height: 1.2; }
+.prices em { display: block; color: var(--warn); }
+.prices ~ .button { justify-self: start; }
+.rivals { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 330px), 1fr)); gap: 10px; }
+.rival { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px 14px; width: 100%; height: 100%; padding: 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); text-align: left; }
+.rival:hover { border-color: var(--action); }
+.rival--closed .portrait { filter: grayscale(1); }
+.rival__who { position: relative; }
+.rival__who .portrait { width: 64px; height: 64px; }
+.rival__who .logo { position: absolute; right: -6px; bottom: -4px; width: 26px; height: 26px; border: 2px solid var(--bg); border-radius: 7px; }
+.rival__name b { display: block; line-height: 1.2; }
+.rival q { grid-column: 1 / -1; font-size: 15px; color: var(--muted); }
+.talk { display: flex; align-items: center; gap: 16px; }
+.talk .portrait { width: 92px; height: 92px; }
+.talk q { flex: 1; padding: 12px 16px; border-radius: 14px 14px 14px 2px; background: var(--zone); font-size: 17px; }
+.action { display: grid; gap: 6px; justify-items: start; }
+.versus th { color: var(--muted); }
+.versus td:last-child { font-weight: 600; }
+.where { display: grid; gap: 6px; }
+.where li { display: grid; grid-template-columns: 5.5em minmax(0, 1fr) 2em; align-items: center; gap: 10px; }
+.where i { height: 14px; }
+.where b { text-align: right; }
+.near { display: flex; flex-wrap: wrap; gap: 8px; }
+.near button { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-height: 44px; padding: 6px 12px 6px 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); font-size: 14px; }
+.near button:hover { border-color: var(--action); }
+.near span { color: var(--muted); }
+.pin__rivals { display: flex; justify-content: center; gap: 2px; }
+.pin__rivals .logo { width: 13px; height: 13px; }
+.resume__old { padding: 12px 16px; border-radius: 10px; background: #ffffff1c; }
+.hero .resume__old { font-size: 16px; }
+@media (max-width: 720px) {
+  .pin__rivals { display: none; }
+  .city { grid-template-columns: repeat(3, minmax(0, 1fr)); background: var(--zone); }
+}
+@media (max-width: 460px) { .tabs button { padding-inline: 8px; font-size: 15px; } .tabs { gap: 0; } }
+
 /* Панель подробиць */
 .veil { position: fixed; inset: 0; z-index: 8; background: var(--shade); }
 .sheet { position: fixed; z-index: 9; inset: 0 0 0 auto; width: min(100%, 540px); display: flex; flex-direction: column; background: var(--bg); box-shadow: 0 0 40px #0005; }
 .sheet__head { display: flex; align-items: center; gap: 12px; padding: calc(12px + env(safe-area-inset-top, 0px)) 12px 12px 24px; background: var(--plum); color: var(--on-plum); }
 .sheet__head h2 { flex: 1; outline: none; }
 .sheet__close { display: grid; place-items: center; width: 44px; padding: 0; color: inherit; }
-.sheet__body { flex: 1; display: grid; gap: 18px; align-content: start; padding: 20px 24px calc(32px + env(safe-area-inset-bottom, 0px)); overflow-y: auto; overscroll-behavior: contain; }
+.sheet__body { flex: 1; display: grid; grid-auto-rows: max-content; gap: 18px; align-content: start; padding: 20px 24px calc(32px + env(safe-area-inset-bottom, 0px)); overflow-y: auto; overscroll-behavior: contain; }
 .sheet__lead { font-size: 17px; }
 .links { display: flex; flex-wrap: wrap; gap: 8px; }
 .links .button { display: inline-flex; align-items: center; gap: 8px; color: var(--action); }

@@ -36,6 +36,7 @@ import {
 } from '@uabanksim/core';
 import { businessPoints } from './network.ts';
 import { complianceProfile } from './regulator.ts';
+import { boldest } from './rivals.ts';
 import { stressMultiplier } from './lending.ts';
 import { BankEvents, clamp, payCost, writeOff, type ClientsGainedEvent, type ConfidenceEvent } from './shared.ts';
 
@@ -476,7 +477,7 @@ function payrollProject(ctx: SimContext, state: CorporateState): void {
       facts: [['Працівників', people.toLocaleString('uk-UA')], ['Випуск карток і банкомат', describeMoney(cost)]],
       options: [
         { id: 'accept', label: 'Взяти проєкт', hint: 'Клієнти прийдуть одразу.' },
-        { id: 'decline', label: 'Відмовитись', hint: 'Компанія піде до конкурентів.' },
+        { id: 'decline', label: 'Відмовитись', hint: `Компанія піде до конкурента: ${boldest(ctx)?.title ?? 'охочих вистачає'}.` },
       ],
       deadline: 2,
       fallback: 'decline',

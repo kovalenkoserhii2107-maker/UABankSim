@@ -22,6 +22,10 @@ export const BankEvents = {
   panicShock: 'bank:panic-shock',
   /** Відділення знищені або втрачені. */
   branchesLost: 'bank:branches-lost',
+  /** Придбано готові відділення закритого банку. */
+  branchesGained: 'bank:branches-gained',
+  /** Ставку за вкладами підняли у відповідь на чужу акцію. */
+  rateMatch: 'bank:rate-match',
   /** Акціонери просять видати кредит "своїм". */
   directedLoan: 'bank:directed-loan',
   /** Зміна довіри ради директорів. */
@@ -45,6 +49,20 @@ export interface BranchesLostEvent extends SimEvent {
   readonly type: typeof BankEvents.branchesLost;
   readonly region: string;
   readonly share: number;
+}
+
+export interface BranchesGainedEvent extends SimEvent {
+  readonly type: typeof BankEvents.branchesGained;
+  readonly region: string;
+  readonly branch: string;
+  readonly count: number;
+  readonly price: Money;
+}
+
+export interface RateMatchEvent extends SimEvent {
+  readonly type: typeof BankEvents.rateMatch;
+  /** Частка ринкової ставки, до якої прив'язуємо свою. */
+  readonly ratio: number;
 }
 
 export interface DirectedLoanEvent extends SimEvent {

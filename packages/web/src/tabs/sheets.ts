@@ -33,6 +33,9 @@ import {
   treasuryState,
   usdPosition,
   usdPurchaseLimit,
+  rivalInfo,
+  rivalsState,
+  type RivalId,
 } from '@uabanksim/modules';
 import { chart, stack } from '../charts.ts';
 import type { NodeId } from '../flow.ts';
@@ -44,8 +47,9 @@ import type { Sample, Session } from '../session.ts';
 import { badge, count, decimal, esc, facts, mlnUah, percent, ratioText, uah } from '../text.ts';
 import { equityChart, profitDrivers, volumesChart } from './bank.ts';
 import { areaBar, capitalForm, commandButton, table } from './common.ts';
+import { rivalBody } from './market.ts';
 
-export type SheetId = NodeId | 'profit' | 'team' | `vital-${VitalId}`;
+export type SheetId = NodeId | 'profit' | 'team' | `vital-${VitalId}` | `rival-${RivalId}`;
 
 interface Sheet {
   readonly title: string;
@@ -76,7 +80,7 @@ const SHEETS: Readonly<Record<NodeId | 'profit' | 'team', (session: Session) => 
         ['Отримують у нас зарплату', count(d.payrollClients)],
         ['Клієнт приносить за місяць', `${decimal(e.fee, 1)} ₴`],
         ['Клієнт коштує за місяць', `${decimal(e.cost, 1)} ₴`],
-      ])}${links(link('Відділення й реклама', 'tab', 'map'), link('Настрій вкладників', 'sheet', 'vital-mood'))}`,
+      ])}${links(link('Відділення й реклама', 'tab', 'map'), link('Конкуренти', 'tab', 'market'), link('Настрій вкладників', 'sheet', 'vital-mood'))}`,
     };
   },
   term({ sim }) {
@@ -86,7 +90,7 @@ const SHEETS: Readonly<Record<NodeId | 'profit' | 'team', (session: Session) => 
       body: `${choiceHtml(sim, 'rate-uah')}${facts([
         ['Ринок платить', percent(sim.macro.depositRate)],
         ['Вкладників лишається на новий строк', percent(rolloverRate(sim, 'UAH'), 0)],
-      ])}`,
+      ])}${links(link('Скільки платять інші', 'tab', 'market'))}`,
     };
   },
   usd({ sim }) {
@@ -346,8 +350,15 @@ function vitalSheet(session: Session, id: VitalId): Sheet {
   };
 }
 
+function rivalSheet(session: Session, id: RivalId): Sheet {
+  const rival = rivalsState(session.sim).rivals.find((r) => r.id === id);
+  if (!rival) throw new Error(`Невідомий банк ${id}`);
+  const { title, note } = rivalInfo(id);
+  return { title, icon: 'flag', lead: note, body: rivalBody(session, rival) };
+}
+
 export function sheetHtml(session: Session, id: SheetId, fresh: boolean): string {
-  const sheet = id.startsWith('vital-') ? vitalSheet(session, id.slice(6) as VitalId) : SHEETS[id as keyof typeof SHEETS](session);
+  const sheet = id.startsWith('vital-') ? vitalSheet(session, id.slice(6) as VitalId) : id.startsWith('rival-') ? rivalSheet(session, id.slice(6) as RivalId) : SHEETS[id as keyof typeof SHEETS](session);
   return `<div class="veil${fresh ? ' veil--fresh' : ''}" data-do="close"></div>
     <aside class="sheet${fresh ? ' sheet--fresh' : ''}" id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
       <header class="sheet__head">${icon(sheet.icon)}<h2 id="sheet-title" tabindex="-1">${esc(sheet.title)}</h2><button type="button" class="button button--quiet sheet__close" id="sheet-close" data-do="close" aria-label="Закрити">${icon('close')}</button></header>

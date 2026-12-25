@@ -19,6 +19,7 @@ import {
 } from '@uabanksim/core';
 import { branchCount, networkState } from './network.ts';
 import { hasProject } from './projects.ts';
+import { boldest } from './rivals.ts';
 import {
   BankEvents,
   atPrices,
@@ -174,9 +175,10 @@ const INCIDENTS: readonly Incident[] = [
     weight: (ctx) => (networkState(ctx).payLevel < 1.05 ? 0.9 : 0.3),
     open(ctx) {
       const cost = sized(ctx, 0.5, 0.002);
+      const rival = boldest(ctx);
       ask(ctx, {
-        kind: 'poaching', area: 'network', from: 'HR-департамент', deadline: 2,
-        title: 'Конкурент переманює команду ризиків',
+        kind: 'poaching', ...(rival ? { actor: rival.id } : {}), area: 'network', from: 'HR-департамент', deadline: 2,
+        title: `${rival?.title ?? 'Конкурент'} переманює команду ризиків`,
         body: 'Шістьом людям, які тримають скоринг, запропонували на третину більше. Нових готувати пів року.',
         options: [
           { id: 'keep', label: 'Перебити пропозицію', hint: `Бонуси ${describeMoney(cost)}.` },
@@ -193,13 +195,13 @@ const INCIDENTS: readonly Incident[] = [
   },
   {
     id: 'rival-collapse',
-    weight: (ctx) => (ctx.macro.stress > 0.6 && ctx.state.reputation > 0.3 ? 1.6 : 0),
+    weight: (ctx) => (ctx.macro.stress > 0.6 && ctx.state.reputation > 0.3 ? 0.9 : 0),
     open(ctx) {
       const people = Math.round((1500 + branchCount(ctx) * 260) * ctx.rng.uniform(0.7, 1.4));
       const cost = sized(ctx, 0.6, 0.002);
       ask(ctx, {
         kind: 'rival-collapse', area: 'retail', from: 'Фонд гарантування вкладів',
-        title: 'Ще один банк закрили. Фонд шукає, хто виплатить його вкладникам',
+        title: 'Закрили ще один малий банк. Фонд шукає, хто виплатить його вкладникам',
         body: 'Гроші дає Фонд, ваші лише каси й черги. Люди, що отримають виплату у вас, часто залишають її тут же.',
         facts: [['Очікується людей', people.toLocaleString('uk-UA')]],
         options: [

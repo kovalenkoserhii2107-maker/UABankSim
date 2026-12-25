@@ -34,7 +34,8 @@ import {
 } from '@uabanksim/core';
 import { marketShare, presence, trustFactor } from './demand.ts';
 import { hasProject } from './projects.ts';
-import { BankEvents, clamp, type ClientsGainedEvent, type PanicShockEvent } from './shared.ts';
+import { pressure } from './rivals.ts';
+import { BankEvents, clamp, type ClientsGainedEvent, type PanicShockEvent, type RateMatchEvent } from './shared.ts';
 
 export type DepositCurrency = 'UAH' | 'USD';
 
@@ -102,7 +103,7 @@ export function expectedInflow(view: Pick<SimView, 'state' | 'macro'>, currency:
   const mood = (1 - macro.stress * 0.55) * (1 - depositsState(view).panic);
   // Валютний ринок не росте разом із гривневими цінами.
   const size = currency === 'UAH' ? macro.marketSize : 1;
-  return market * size * mood * marketShare(view, advantage, currency === 'UAH' ? DEPOSIT_ELASTICITY : 0.8);
+  return market * size * mood * marketShare(view, 'deposits', advantage, currency === 'UAH' ? DEPOSIT_ELASTICITY : 0.8);
 }
 
 /** Частка вкладників, що залишаються на новий строк. */
@@ -152,6 +153,10 @@ export function createDeposits(config: DepositsConfig): SimModule {
       ctx.bus.on<ClientsGainedEvent>(BankEvents.clientsGained, ({ count, payroll }) => {
         state.clients += count;
         if (payroll) state.payrollClients += count;
+      });
+      ctx.bus.on<RateMatchEvent>(BankEvents.rateMatch, ({ ratio }) => {
+        state.follow.UAH = ratio;
+        followMarket(ctx, state);
       });
       ctx.bus.on<PanicShockEvent>(BankEvents.panicShock, ({ delta }) => {
         state.shock = clamp(state.shock + delta, 0, 1);
@@ -226,7 +231,7 @@ function updatePanic(ctx: SimContext, state: DepositsState): void {
 }
 
 function moveClients(ctx: SimContext, state: DepositsState): void {
-  const gained = MARKET_NEW_CLIENTS * presence(ctx) * trustFactor(ctx) * (1 - ctx.macro.stress * 0.5) * ctx.rng.lognormalFactor(0.15);
+  const gained = MARKET_NEW_CLIENTS * presence(ctx) * trustFactor(ctx) * (1 - ctx.macro.stress * 0.5) * ctx.rng.lognormalFactor(0.15) / pressure(ctx, 'clients');
   // Від поганого сервісу йдуть швидше, від банку із застосунком — повільніше.
   const churn = 0.003 * clamp(1.6 - ctx.state.reputation, 0.6, 1.6) * (hasProject(ctx, 'app') ? 0.7 : 1);
   state.clients = Math.max(0, state.clients * (1 - churn) + gained);

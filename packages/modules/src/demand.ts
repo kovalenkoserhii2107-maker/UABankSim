@@ -8,6 +8,7 @@
 
 import { digitalPoints } from './projects.ts';
 import { retailPoints } from './network.ts';
+import { pressure } from './rivals.ts';
 import { clamp } from './shared.ts';
 import type { SimView } from '@uabanksim/core';
 
@@ -28,10 +29,11 @@ export const trustFactor = (view: Pick<SimView, 'state'>): number =>
 
 /**
  * Частка ринку з урахуванням ціни.
+ * @param market на якому ринку змагаємось: тиск сусідів там і там різний.
  * @param priceAdvantage ваша пропозиція проти ринкової: 1 — однаково, 1,1 — на
  *   10% вигідніше для клієнта.
  */
-export function marketShare(view: Market, priceAdvantage: number, elasticity: number): number {
+export function marketShare(view: Market, market: 'deposits' | 'loans', priceAdvantage: number, elasticity: number): number {
   const pull = presence(view) * trustFactor(view) * Math.pow(clamp(priceAdvantage, 0.05, 5), elasticity);
-  return pull / (1 + pull);
+  return pull / (pressure(view, market) + pull);
 }

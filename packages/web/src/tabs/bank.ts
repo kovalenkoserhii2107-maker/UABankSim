@@ -1,13 +1,14 @@
 /** Головний екран: здоров'я банку, рішення дня і потік грошей. */
 
 import { WEEKS_IN_YEAR, toMln, type Area, type LogRecord, type OpenCase, type Simulation } from '@uabanksim/core';
-import { AREA_TITLES, advise, type Advice } from '@uabanksim/modules';
+import { AREA_TITLES, advise, rivalsState, type Advice } from '@uabanksim/modules';
 import { chart, waterfall, type ChartEvent } from '../charts.ts';
 import { flowHtml, shortMln } from '../flow.ts';
 import { vitalsHtml } from '../health.ts';
 import { caseIcon, icon, projectIcon, sourceIcon, type IconName } from '../icons.ts';
 import { head, portrait, sender } from '../portraits.ts';
 import { prop } from '../props.ts';
+import { boss } from '../rivals.ts';
 import type { Session, Verdict } from '../session.ts';
 import { openingScene, readScene, storeys, street } from '../street.ts';
 import { badge, esc, facts, negate, plural, signed, weeksText, type Tone } from '../text.ts';
@@ -51,11 +52,17 @@ function today(sim: Simulation, chosenCase: number | null, allTips: boolean): st
     ${team(sim)}`;
 }
 
+/** Хто прийшов зі справою: знайомий конкурент або хтось із гостей. */
+function face(sim: Simulation, c: OpenCase): string {
+  const rival = rivalsState(sim).rivals.find((r) => r.id === c.actor);
+  return rival ? boss(rival) : portrait(sender(c.kind), c.urgent ? 'bad' : c.kind === 'promotion' || c.kind === 'dividends' ? 'good' : 'plain');
+}
+
 function caseCard(sim: Simulation, c: OpenCase): string {
   const left = c.expiresWeek - sim.ticks + 1;
   const fallback = c.options.find((o) => o.id === c.fallback)?.label ?? '';
   return `<article class="case${c.urgent ? ' case--urgent' : ''}">
-    <header>${portrait(sender(c.kind), c.urgent ? 'bad' : c.kind === 'promotion' || c.kind === 'dividends' ? 'good' : 'plain')}<div><span>${esc(c.from)}</span><span class="case__due">${icon('clock')}${left <= 1 ? 'вирішити зараз' : `ще ${weeksText(left)}`}</span></div>${prop(c.kind)}</header>
+    <header>${face(sim, c)}<div><span>${esc(c.from)}</span><span class="case__due">${icon('clock')}${left <= 1 ? 'вирішити зараз' : `ще ${weeksText(left)}`}</span></div>${prop(c.kind)}</header>
     <h2>${esc(c.title)}</h2><p>${esc(c.body)}</p>
     ${c.facts ? `<dl class="tiles">${c.facts.map(fact).join('')}</dl>` : ''}
     <div class="options">${c.options
@@ -88,8 +95,8 @@ const DETAILS: Readonly<Record<string, string>> = {
 };
 
 function tip(a: Advice): string {
-  const look = DETAILS[a.id];
-  const picture = a.command.type === 'project.start' ? projectIcon(String(a.command.params['id'])) : a.id === 'marketing' ? 'megaphone' : AREA_ICONS[a.area];
+  const look = a.id === 'campaign' ? `rival-${String(a.command.params['id'])}` : DETAILS[a.id];
+  const picture = a.command.type === 'project.start' ? projectIcon(String(a.command.params['id'])) : a.id === 'marketing' || a.id === 'campaign' ? 'megaphone' : AREA_ICONS[a.area];
   const more = look
     ? `<button type="button" class="button button--quiet" id="more-${a.id}" data-do="sheet" data-value="${look}">Подробиці</button>`
     : '<button type="button" class="button button--quiet" data-do="tab" data-value="map">На карті</button>';

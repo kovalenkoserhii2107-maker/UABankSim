@@ -52,7 +52,7 @@ async function live(tab, turns) {
   }
 }
 
-const TABS = ['bank', 'map', 'board', 'reports'];
+const TABS = ['bank', 'map', 'market', 'board', 'reports'];
 const SHEETS = ['accounts', 'term', 'usd', 'firms', 'debts', 'capital', 'retail', 'corporate', 'nbu', 'bonds', 'foreign', 'cash', 'premises', 'profit'];
 const VITALS = ['h2', 'lcr', 'confidence', 'mood', 'attention', 'weather'];
 
@@ -128,6 +128,22 @@ async function desktop() {
   await tab.locator('#region-panel [aria-label^="Відкрити"]:enabled').last().click();
   assert.match(await tab.textContent('#region-panel'), /Будується/);
 
+  // Ринок: конкурента видно на вулиці, на карті й у списку, а клієнтів можна переманити.
+  await tab.click('#near-kasa');
+  assert.match(await tab.textContent('#sheet-title'), /Всеукраїнська Каса/);
+  await closeSheet(tab);
+  await tab.click('#tab-bank');
+  await tab.locator('.street--main [data-value="rival-forsazh"]').click();
+  await tab.click('#sheet [data-command="rivals.campaign"]');
+  assert.match(await tab.textContent('.sheet__body'), /Наступна кампанія/);
+  await tab.waitForTimeout(260);
+  await tab.screenshot({ path: `${shots}/rival.png` });
+  await closeSheet(tab);
+  await tab.click('#tab-market');
+  assert.equal(await tab.locator('.city li').count(), 6);
+  await openSheet(tab, 'rival-pixel');
+  await closeSheet(tab);
+
   // Стрілка вправо — тиждень; «До події» спиняється сама.
   await tab.click('#tab-bank');
   await tab.locator('body').press('ArrowRight');
@@ -158,6 +174,15 @@ async function desktop() {
   await tab.click('[data-do="resume"]');
   assert.equal(await tab.textContent('.top time'), date);
   assert.equal(await tab.textContent('.top__key dd'), capital);
+
+  // Гра за старими правилами не відкривається, а пояснює чому.
+  await tab.evaluate(() => {
+    const key = 'uabanksim.v2';
+    window.localStorage.setItem(key, JSON.stringify({ ...JSON.parse(window.localStorage.getItem(key)), version: 2 }));
+  });
+  await tab.reload();
+  assert.match(await tab.textContent('.hero'), /правила змінились/);
+  await begin(tab, 'crisis-2022');
 
   // «Вийти» веде на старт, а звідти можна почати іншу гру.
   await tab.click('[data-do="restart"]');

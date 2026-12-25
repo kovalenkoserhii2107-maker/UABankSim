@@ -20,6 +20,8 @@ export interface CaseSpec {
   readonly area: Area;
   /** Хто приніс питання. */
   readonly from: string;
+  /** Про кого справа, якщо це знайомий персонаж. */
+  readonly actor?: string;
   readonly title: string;
   readonly body: string;
   readonly facts?: readonly (readonly [label: string, value: string])[];

@@ -44,11 +44,11 @@ export const icon = (name: IconName, className = ''): string =>
   `<svg class="icon ${className}" viewBox="0 0 24 24" aria-hidden="true"><path d="${PATHS[name]}"/></svg>`;
 
 const CASES: Readonly<Record<string, IconName>> = {
-  smear: 'megaphone', cyber: 'bolt', fraud: 'alert', sponsorship: 'star', poaching: 'people', 'rival-collapse': 'bank', invasion: 'shield',
+  smear: 'megaphone', cyber: 'bolt', fraud: 'alert', sponsorship: 'star', poaching: 'people', 'rival-collapse': 'bank', 'rival-promo': 'megaphone', invasion: 'shield',
   inspection: 'eye', promotion: 'star', restructuring: 'business', 'credit-committee': 'business', 'directed-loan': 'handshake', payroll: 'people', dividends: 'pie',
 };
 const SOURCES: Readonly<Record<string, IconName>> = {
-  deposits: 'people', lending: 'cash', corporate: 'business', treasury: 'dollar', network: 'office', projects: 'chip', regulator: 'eye', board: 'board', career: 'star', accounting: 'pie', demand: 'megaphone',
+  deposits: 'people', lending: 'cash', corporate: 'business', treasury: 'dollar', network: 'office', projects: 'chip', regulator: 'eye', board: 'board', career: 'star', accounting: 'pie', demand: 'megaphone', rivals: 'flag',
 };
 /** Хто приніс новину. */
 export const sourceIcon = (source: string): IconName => SOURCES[source] ?? 'alert';

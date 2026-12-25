@@ -33,6 +33,7 @@ import { lendingState, retailNpl } from './lending.ts';
 import { REGIONS, awarenessGain, branchType, networkState } from './network.ts';
 import { definitionOf, hasProject, projectCost } from './projects.ts';
 import { regulatorState } from './regulator.ts';
+import { campaignPlan, isShaky, livingRivals, rivalInfo } from './rivals.ts';
 import { usdPosition } from './treasury.ts';
 
 export type AdviceTone = 'bad' | 'warn' | 'good';
@@ -74,7 +75,7 @@ export function advise(sim: Simulation): readonly Advice[] {
       `Ліквідність ${describePercent(ratios.lcr, 0)}, мінімум 100%. Щедріша ставка приведе вкладників.`,
       'Підняти ставку за вкладами', 'deposits.follow', { currency: 'UAH', ratio: 1.2 });
   } else if (offered < 0.84 && ratios.lcr < 2.5) {
-    offer('rate-low', 'retail', offered < 0.75 ? 'bad' : 'warn', 'Вкладники йдуть до сусідів',
+    offer('rate-low', 'retail', offered < 0.75 ? 'bad' : 'warn', 'Вкладники йдуть до конкурентів',
       `Ви платите ${describePercent(deposits.rates.UAH)}, ринок — ${describePercent(macro.depositRate)}.`,
       'Тримати ставку на рівні ринку', 'deposits.follow', { currency: 'UAH', ratio: 1 });
   } else if (offered > 0.95 && ratios.lcr > 2.5 && deposits.panic < 0.05) {
@@ -156,6 +157,12 @@ export function advise(sim: Simulation): readonly Advice[] {
       const region = REGIONS.find((r) => r.id === site.region)?.title ?? '';
       offer('branch', 'network', 'good', `${region}: вас там мало`, 'Банк заробляє, а в цій області людям до вас далеко.',
         `Відкрити ${branchType(site.type)?.title.toLowerCase() ?? ''}`, 'network.open', site);
+    }
+    const weak = livingRivals(sim).find((r) => isShaky(r) && r.trust < sim.state.reputation);
+    if (weak) {
+      const { people, cost } = campaignPlan(sim, weak);
+      offer('campaign', 'network', 'good', `${rivalInfo(weak.id).title} хитається`, `Його клієнти шукають, куди піти. До вас готові перейти близько ${people.toLocaleString('uk-UA')}.`,
+        `Покликати за ${describeMoney(cost)}`, 'rivals.campaign', { id: weak.id });
     }
     const { marketing } = networkState(sim);
     const wanted = Math.round(Math.max(1, toMln(sim.equity()) * 0.005) * 10) / 10;

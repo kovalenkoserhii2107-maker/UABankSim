@@ -8,6 +8,7 @@ import { toMln, type SimView } from '@uabanksim/core';
 import { depositsState } from './deposits.ts';
 import { REGIONS, networkState, type BranchType, type RegionId } from './network.ts';
 import { PROJECTS, projectsState, type ProjectDefinition } from './projects.ts';
+import { elbowRoom } from './rivals.ts';
 import { clamp, spendable } from './shared.ts';
 import { usdPosition, usdPurchaseLimit } from './treasury.ts';
 
@@ -64,6 +65,7 @@ export function nextProject(view: SimView): ProjectDefinition | undefined {
 export function nextSite(view: SimView): { readonly region: RegionId; readonly type: BranchType } | undefined {
   const { branches } = networkState(view);
   const load = (region: RegionId): number => Object.values(branches[region]).reduce((a, b) => a + b, 0);
-  const region = [...REGIONS].sort((a, b) => load(a.id) / a.weight - load(b.id) / b.weight)[0];
+  const crowd = (r: (typeof REGIONS)[number]): number => load(r.id) / (r.weight * elbowRoom(view, r.id));
+  const region = [...REGIONS].sort((a, b) => crowd(a) - crowd(b))[0];
   return region && { region: region.id, type: toMln(spendable(view)) > 400 ? 'full' : 'universal' };
 }

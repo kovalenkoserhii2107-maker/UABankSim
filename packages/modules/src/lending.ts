@@ -117,7 +117,7 @@ export const cashLoanRate = (view: Pick<SimView, 'state' | 'macro'>, markup: num
 export function expectedIssuance(view: Pick<SimView, 'state' | 'macro'>, cutoff: number, markup: number): number {
   const { macro } = view;
   const advantage = macro.retailLoanRate / cashLoanRate(view, markup);
-  const market = MARKET_DEMAND * marketShare(view, advantage, LOAN_ELASTICITY);
+  const market = MARKET_DEMAND * marketShare(view, 'loans', advantage, LOAN_ELASTICITY);
   const own = depositsState(view).clients * 45e-6;
   return (market + own) * macro.marketSize * (1 - macro.stress * 0.7) * approvalRate(cutoff);
 }

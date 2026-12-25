@@ -14,6 +14,7 @@ import { rosette } from './rosette.ts';
 import {
   beginTurn,
   dropSave,
+  isPlayable,
   readSave,
   restoreSession,
   snapshot,
@@ -25,6 +26,7 @@ import {
 } from './session.ts';
 import { bank, playerCases } from './tabs/bank.ts';
 import { map } from './tabs/map.ts';
+import { market } from './tabs/market.ts';
 import { board, reports } from './tabs/oversight.ts';
 import { sheetHtml, type SheetId } from './tabs/sheets.ts';
 import { coverScene, street, streetHtml } from './street.ts';
@@ -33,6 +35,7 @@ import { esc, facts, percent, plural, uah, weeksText } from './text.ts';
 const TABS = {
   bank: 'Банк',
   map: 'Карта',
+  market: 'Ринок',
   board: 'Рада і НБУ',
   reports: 'Звіти',
 } as const;
@@ -52,6 +55,8 @@ interface Screen {
   period: string;
   message: string;
   saved: SavedGame | null;
+  /** У браузері лежить гра за старими правилами: відкрити її не можна. */
+  outdated: boolean;
   /** Спокійний старт: казначейство й ризики ведуть заступники. */
   calm: boolean;
   sheet: SheetId | null;
@@ -66,7 +71,7 @@ interface Screen {
 }
 
 const root = document.getElementById('app') as HTMLElement;
-const screen: Screen = { session: null, result: null, chosen: null, tab: 'bank', period: '4', message: '', saved: null, calm: true, sheet: null, opener: '', region: 'kyiv', caseId: null, allTips: false, running: null };
+const screen: Screen = { session: null, result: null, chosen: null, tab: 'bank', period: '4', message: '', saved: null, outdated: false, calm: true, sheet: null, opener: '', region: 'kyiv', caseId: null, allTips: false, running: null };
 
 // --- Стартовий екран --------------------------------------------------------------
 
@@ -74,7 +79,9 @@ function intro(): string {
   const { saved, chosen } = screen;
   const resume = saved
     ? `<div class="resume"><p><b>${esc(SCENARIOS[saved.scenario].title)}</b>, прожито ${weeksText(saved.ticks)}</p><button type="button" class="button button--light" data-do="resume">Продовжити</button></div>`
-    : '';
+    : screen.outdated
+      ? '<p class="resume__old">Попередню гру відкрити не можна: на ринку з’явились конкуренти, і правила змінились. Почніть нову.</p>'
+      : '';
   const cards = listScenarios()
     .map(
       (s) =>
@@ -134,6 +141,8 @@ function panel(session: Session): string {
       return bank(session, screen.result, screen.caseId, screen.allTips);
     case 'map':
       return map(session.sim, screen.region);
+    case 'market':
+      return market(session);
     case 'board':
       return board(session);
     case 'reports':
@@ -144,9 +153,9 @@ function panel(session: Session): string {
 /** Перемальовує екран, не гублячи фокус, прокрутку й відкриті подробиці. */
 function render(): void {
   const focused = document.activeElement?.id;
-  const scrolls = ['.tabs', '.sheet__body', '.feed'].map((selector) => {
+  const scrolls = ['.tabs', '.sheet__body', '.feed', '.outside__view'].map((selector) => {
     const node = root.querySelector(selector);
-    return [selector, node?.scrollLeft ?? 0, node?.scrollTop ?? 0] as const;
+    return [selector, node?.scrollLeft ?? null, node?.scrollTop ?? 0] as const;
   });
   const open = [...root.querySelectorAll<HTMLDetailsElement>('details[open]')].map((d) => d.id);
   const sameSheet = shownSheet === screen.sheet;
@@ -156,7 +165,8 @@ function render(): void {
   for (const [selector, left, top] of scrolls) {
     const node = root.querySelector(selector);
     if (!node || (selector === '.sheet__body' && !sameSheet)) continue;
-    node.scrollLeft = left;
+    // Вулиця ширша за телефон: спершу показуємо середину, де банк.
+    node.scrollLeft = left ?? (selector === '.outside__view' ? (node.scrollWidth - node.clientWidth) / 2 : 0);
     node.scrollTop = top;
   }
   for (const id of open) {
@@ -260,7 +270,7 @@ const ACTIONS: Readonly<Record<string, (value: string) => void>> = {
     } catch {
       // Правила гри змінились, і старі рішення більше не відтворюються.
       dropSave();
-      screen.saved = null;
+      Object.assign(screen, { saved: null, outdated: true });
       render();
     }
   },
@@ -269,6 +279,7 @@ const ACTIONS: Readonly<Record<string, (value: string) => void>> = {
     halt();
     // Незавершена гра лишається під кнопкою «Продовжити».
     screen.saved = session?.sim.state.isAlive ? snapshot(session) : null;
+    screen.outdated = false;
     Object.assign(screen, { session: null, result: null, chosen: null, message: '', sheet: null });
     render();
     window.scrollTo(0, 0);
@@ -388,7 +399,8 @@ hot?.snapshot?.(() => (screen.session?.sim.state.isAlive ? { game: snapshot(scre
 
 function boot(data?: { readonly game?: SavedGame }): void {
   const saved = data?.game ?? readSave();
-  screen.saved = saved && saved.scenario in SCENARIOS ? saved : null;
+  screen.saved = saved && isPlayable(saved) ? saved : null;
+  screen.outdated = saved !== null && screen.saved === null;
   if (data?.game && screen.saved) ACTIONS['resume']?.('');
   else render();
 }

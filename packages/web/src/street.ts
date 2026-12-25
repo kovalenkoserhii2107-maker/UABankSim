@@ -8,9 +8,20 @@
 
 import { toMln, type Simulation } from '@uabanksim/core';
 import { createSimulation, type ScenarioId } from '@uabanksim/data';
-import { depositsState, networkState, projectsState, regulatorState, uptime } from '@uabanksim/modules';
+import { depositsState, isShaky, networkState, projectsState, regulatorState, rivalDepositRate, rivalInfo, rivalsState, uptime, type RivalId } from '@uabanksim/modules';
 import { vitals, type VitalId } from './health.ts';
-import { decimal, esc, type Tone } from './text.ts';
+import { signOf } from './rivals.ts';
+import { decimal, percent, esc, type Tone } from './text.ts';
+
+/** Конкурент на вашій вулиці. */
+interface Neighbour {
+  readonly id: RivalId;
+  readonly state: 'open' | 'shaky' | 'closed';
+  /** Щойно закрився: про це ще говорять. */
+  readonly news: boolean;
+  /** Ставка на плакаті, якщо йде акція. */
+  readonly promo: string | null;
+}
 
 export interface Scene {
   readonly name: string;
@@ -32,6 +43,7 @@ export interface Scene {
   readonly powered: boolean;
   /** Після 24 лютого 2022 року вхід прикривають мішки з піском. */
   readonly war: boolean;
+  readonly neighbours: readonly Neighbour[];
 }
 
 export function readScene(sim: Simulation): Scene {
@@ -55,6 +67,12 @@ export function readScene(sim: Simulation): Scene {
     blackout: sim.macro.blackout > 0.1,
     powered: uptime(sim) >= 1,
     war: year > 2022 || (year === 2022 && (month > 2 || (month === 2 && weekOfMonth === 4))),
+    neighbours: rivalsState(sim).rivals.map((r) => ({
+      id: r.id,
+      state: r.closedWeek !== null ? 'closed' : isShaky(r) ? 'shaky' : 'open',
+      news: r.closedWeek !== null && sim.ticks - r.closedWeek < 12,
+      promo: r.promo > 0 ? percent(rivalDepositRate(sim, r), 0) : null,
+    })),
   };
 }
 
@@ -111,11 +129,33 @@ function sky(s: Scene): string {
   return `<circle class="sun" cx="880" cy="76" r="30"/>${times(clouds, cloud)}`;
 }
 
+/** Сусідні будинки: ліворуч від обмінника й праворуч від банку. */
+const HOUSES = [[-10, 118, 96], [100, 92, 84], [196, 132, 92], [920, 126, 92], [1024, 96, 86], [1122, 140, 100]] as const;
+/** Хто де винаймає перший поверх. Піксель відділень не має, тому дивиться з даху. */
+const ADDRESSES: Readonly<Record<RivalId, number>> = { kasa: 2, forsazh: 3, promin: 1, alpen: 4, chumak: 0, pixel: 5 };
+
+function shopfront(n: Neighbour): string {
+  const [x, h, w] = HOUSES[ADDRESSES[n.id]] ?? HOUSES[0];
+  const { title, short } = rivalInfo(n.id);
+  const closed = n.state === 'closed';
+  const mark = (left: number, top: number, size: number): string => `<g fill="#fff" transform="translate(${left} ${top}) scale(${(size / 24).toFixed(2)})">${signOf(n.id)}</g>`;
+  if (n.id === 'pixel') {
+    // Вулиця обрізана праворуч, тому щит стоїть ближче до лівого краю даху.
+    const [left, top] = [1040, GROUND - 96 - 48];
+    return hot('rival-pixel', title, `<path class="post" d="M${left + 12} ${top + 34}v16M${left + 54} ${top + 34}v16"/>${rect(`brand--${closed ? 'closed' : n.id}`, left, top, 66, 34, 2)}${mark(left + 3, top + 4, 17)}<text class="shop-word" x="${left + 42}" y="${top + 16}" text-anchor="middle">${closed ? 'ЗАЧИ-' : short.slice(0, 7)}</text><text class="shop-word" x="${left + (closed ? 42 : 33)}" y="${top + 28}" text-anchor="middle">${closed ? 'НЕНО' : n.promo ? `вклад ${n.promo}` : 'без черг'}</text>`);
+  }
+  const top = GROUND - 48;
+  const front = closed
+    ? `${rect('pane', x + 6, top + 18, w - 12, 30)}<path class="planks" d="M${x + 4} ${top + 24}l${w - 8} 12M${x + 4} ${top + 38}l${w - 8} -12"/>`
+    : `${rect('lit', x + 8, top + 19, w - 42, 22, 1)}${rect('door', x + w - 28, top + 18, 18, 30, 1)}${n.promo ? `${rect('poster', x + 12, top + 20, w - 50, 20, 1)}<text class="poster-word" x="${x + 12 + (w - 50) / 2}" y="${top + 34.5}" text-anchor="middle">${n.promo}</text>` : ''}`;
+  return hot(`rival-${n.id}`, title, `${rect('shop', x, top, w, 48)}${front}${rect(`brand--${closed ? 'closed' : n.id}`, x - 2, top, w + 4, 16, 1)}${mark(x + 2, top + 1.5, 13)}<text class="shop-word" x="${x + 19}" y="${top + 11.5}">${closed ? 'ЗАЧИНЕНО' : esc(short)}</text>${
+    n.state === 'shaky' ? `<path class="crack" d="M${x + w - 20} ${GROUND - h}l-8 15 7 10 -9 16"/>` : ''}`);
+}
+
 function town(s: Scene): string {
   const far = [[0, 90], [70, 120], [150, 76], [215, 104], [300, 132], [385, 84], [455, 110], [700, 96], [850, 88], [925, 118], [1010, 80], [1085, 126], [1160, 98]] as const;
   // Церква з грушоподібною банею, як по всій країні.
   const church = `<g transform="translate(442 0)"><path class="far" d="M352 ${GROUND}V166h-8c0-12 8-14 12-22 6-8 4-14 10-19 6 5 4 11 10 19 4 8 12 10 12 22h-8v${GROUND - 166}z"/><path class="far-line" d="M366 125v-16M361 113h10"/></g>`;
-  const near = [[-10, 118, 96], [100, 92, 84], [196, 132, 92], [920, 126, 92], [1024, 96, 86], [1122, 140, 100]] as const;
   const house = ([x, h, w]: readonly [number, number, number], k: number): string => {
     const [cols, rows] = [Math.floor((w - 12) / 18), Math.floor((h - 16) / 20)];
     const windows = times(cols * rows, (i) => {
@@ -124,7 +164,7 @@ function town(s: Scene): string {
     });
     return `${rect(`house house--${k % 3}`, x, GROUND - h, w, h)}${seasonOf(s.month) === 'winter' ? rect('snow', x - 2, GROUND - h - 4, w + 4, 6, 3) : ''}${windows}`;
   };
-  return `${far.map(([x, h]) => rect('far', x, GROUND - h, 74, h)).join('')}${church}${near.map(house).join('')}`;
+  return `${far.map(([x, h]) => rect('far', x, GROUND - h, 74, h)).join('')}${church}${HOUSES.map(house).join('')}${s.neighbours.map(shopfront).join('')}`;
 }
 
 function tree(x: number, size: number, season: Season): string {
@@ -230,7 +270,7 @@ export function street(s: Scene, className = ''): string {
   const season = seasonOf(s.month);
   const classes = ['street', `street--${s.sky}`, s.blackout ? 'street--dark' : '', className].filter(Boolean).join(' ');
   return `<svg class="${classes}" viewBox="0 0 ${WIDTH} ${HEIGHT}" preserveAspectRatio="xMidYMax slice" aria-hidden="true">${sky(s)}${town(s)}${crane(s)}${rect(`ground ground--${season}`, 0, GROUND, WIDTH, HEIGHT - GROUND)}${rect('road', 0, GROUND + 32, WIDTH, HEIGHT - GROUND - 32)}
-    ${tree(288, 1.1, season)}${tree(894, 1.2, season)}${tree(96, 1, season)}${tree(1096, 1.05, season)}${exchange(s)}${bankHouse(s)}${atm(s)}${regulator(s)}${crowd(s, CENTER + 92)}${fall(s)}</svg>`;
+    ${tree(288, 1.1, season)}${tree(894, 1.2, season)}${tree(96, 1, season)}${tree(1116, 1.05, season)}${exchange(s)}${bankHouse(s)}${atm(s)}${regulator(s)}${crowd(s, CENTER + 92)}${fall(s)}</svg>`;
 }
 
 const MONTHS = ['Січень', 'Лютий', 'Березень', 'Квітень', 'Травень', 'Червень', 'Липень', 'Серпень', 'Вересень', 'Жовтень', 'Листопад', 'Грудень'];
@@ -244,6 +284,8 @@ export function caption(s: Scene): string {
     s.cash === 'bad' ? 'Банкомат порожній.' : '',
     s.inspection ? 'НБУ прийшов з перевіркою.' : s.regulator === 'good' ? '' : 'Навпроти стоїть авто НБУ.',
     s.blackout ? (s.powered ? 'У місті темно, а у вас світло.' : 'Світла немає.') : '',
+    ...s.neighbours.filter((n) => n.news).map((n) => `${rivalInfo(n.id).title}: двері зачинено.`),
+    ...s.neighbours.filter((n) => n.promo !== null).map((n) => `${rivalInfo(n.id).title} заманює вкладників: ${n.promo}.`),
     s.building ? 'За рогом працює кран: щось будується.' : '',
   ].filter(Boolean);
   return `${MONTHS[s.month - 1] ?? ''}: ${weather}, ${queue}. ${rest.join(' ')}`.trim();
@@ -253,7 +295,7 @@ export function streetHtml(sim: Simulation): string {
   const s = readScene(sim);
   const floors = storeys(s.assets);
   const next = FLOORS[floors];
-  return `<figure class="outside">${street(s, 'street--main')}<figcaption><span>${esc(caption(s))}</span><small>${
+  return `<figure class="outside"><div class="outside__view">${street(s, 'street--main')}</div><figcaption><span>${esc(caption(s))}</span><small><span class="outside__swipe">Погортайте вулицю вбік: там конкуренти. </span>${
     next === undefined ? 'Вищої будівлі в місті немає.' : `Новий поверх — коли активи сягнуть ${decimal(next, 1)} млрд ₴.`
   }</small></figcaption></figure>`;
 }
